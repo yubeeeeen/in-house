@@ -5,11 +5,14 @@
 // cells, SSP-RK3 in time. It uses the same flux::roeFlux and
 // reconstruction::musclFaceStates as the 2D code, with n = (1, 0).
 //
-// Initial data (Sod 1978): x < 0.5: rho = 1, u = 0, p = 1;  x > 0.5: rho = 0.125, u = 0, p = 0.1
+// Initial data (default, Sod 1978): x < 0.5: rho = 1, u = 0, p = 1;  x > 0.5: rho = 0.125, u = 0, p = 0.1
+// Any other Riemann problem with --left RHO,U,P --right RHO,U,P (e.g. the sonic rarefaction
+// --left 1,0.75,1, which exercises the entropy fix).
 //
 // usage:
 //   sod1d N [--scheme first|muscl] [--limiter none|minmod|vanalbada|venkat]
 //           [--vars primitive|characteristic] [--venkat-k K] [--cfl 0.5] [--t-end 0.2]
+//           [--left R,U,P] [--right R,U,P] [--entropy-fix EPS]
 // output (stdout, CSV): x,rho,u,p for the N cells at t_end
 #include "flux/roe.hpp"
 #include "common/scheme_options.hpp"
@@ -36,12 +39,16 @@ struct Options {
     rc::MusclOptions recon;
     Real cfl = 0.5;
     Real tEnd = 0.2;
+    Prim left{1.0, 0.0, 0.0, 1.0};
+    Prim right{0.125, 0.0, 0.0, 0.1};
+    flux::RoeOptions roe{};
 };
 
 [[noreturn]] void usage(const char* prog) {
     std::fprintf(stderr,
                  "usage: %s N [--scheme first|muscl] [--limiter none|minmod|vanalbada|venkat]\n"
-                 "          [--vars primitive|characteristic] [--venkat-k K] [--cfl C] [--t-end T]\n",
+                 "          [--vars primitive|characteristic] [--venkat-k K] [--cfl C] [--t-end T]\n"
+                 "          [--left R,U,P] [--right R,U,P] [--entropy-fix EPS]\n",
                  prog);
     std::exit(1);
 }
@@ -61,6 +68,11 @@ Options parse(int argc, char** argv) {
             o.recon = scheme.recon;
         } else if (s == "--cfl" && hasValue) o.cfl = std::atof(argv[++a]);
         else if (s == "--t-end" && hasValue) o.tEnd = std::atof(argv[++a]);
+        else if ((s == "--left" || s == "--right") && hasValue) {
+            Prim W{};
+            if (std::sscanf(argv[++a], "%lf,%lf,%lf", &W.rho, &W.u, &W.p) != 3 || W.rho <= 0 || W.p <= 0) usage(argv[0]);
+            (s == "--left" ? o.left : o.right) = W;
+        } else if (s == "--entropy-fix" && hasValue) o.roe.entropyFixFactor = std::atof(argv[++a]);
         else usage(argv[0]);
     }
     return o;
@@ -85,9 +97,9 @@ void rhs(const std::vector<Cons>& U, int n, Real h, const Options& o, std::vecto
         if (o.muscl) {
             const rc::FaceStates fs =
                 rc::musclFaceStates(gas.toPrimitive(U[L - 1]), WL, WR, gas.toPrimitive(U[R + 1]), S, h, gas, o.recon);
-            F = flux::roeFlux(fs.left, fs.right, S, gas);
+            F = flux::roeFlux(fs.left, fs.right, S, gas, o.roe);
         } else {
-            F = flux::roeFlux(WL, WR, S, gas);
+            F = flux::roeFlux(WL, WR, S, gas, o.roe);
         }
         dUdt[L] = dUdt[L] - (1.0 / h) * F;
         dUdt[R] = dUdt[R] + (1.0 / h) * F;
@@ -112,7 +124,7 @@ int main(int argc, char** argv) {
     std::vector<Cons> U(n + 2 * kGhost), U1(U.size()), U2(U.size()), dU(U.size());
     for (int k = 0; k < n; ++k) {
         const Real x = (k + 0.5) * h;
-        const Prim W = x < 0.5 ? Prim{1.0, 0.0, 0.0, 1.0} : Prim{0.125, 0.0, 0.0, 0.1};
+        const Prim W = x < 0.5 ? o.left : o.right;
         U[kGhost + k] = gas.toConservative(W);
     }
 

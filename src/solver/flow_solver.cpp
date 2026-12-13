@@ -1,0 +1,376 @@
+#include "solver/flow_solver.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace cfd2d::solver {
+
+using reconstruction::Vec4;
+
+namespace {
+
+bool positiveUpdate(Cons& U, Cons dU, const GasModel& gas) {
+    for (int tries = 0; tries < 8; ++tries) {  // halve the update at most 8 times (1/256)
+        const Cons trial = U + dU;
+        if (trial.rho > 0.0 && gas.toPrimitive(trial).p > 0.0) {
+            U = trial;
+            return true;
+        }
+        dU = 0.5 * dU;
+    }
+    return false;
+}
+
+Prim average(const Prim& a, const Prim& b) {
+    return {0.5 * (a.rho + b.rho), 0.5 * (a.u + b.u), 0.5 * (a.v + b.v), 0.5 * (a.p + b.p)};
+}
+
+Vec2 unit(Vec2 a) { return (1.0 / norm(a)) * a; }
+
+}  // namespace
+
+FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel gas, viscous::Model visc, Options opt)
+    : mesh_(std::move(mesh)), bcs_(std::move(bcs)), gas_(gas), visc_(visc), opt_(opt) {
+    bc::validate(mesh_, bcs_);
+    visc_.gamma = gas_.gamma;
+    const int n = mesh_.cellCount();
+    U_.assign(n, Cons{});
+    R_.assign(n, Cons{});
+    dU_.assign(n, Cons{});
+    W_.assign(n, Prim{});
+    slopeI_.assign(n, Vec4{});
+    slopeJ_.assign(n, Vec4{});
+    grad_.assign(n, viscous::Gradient{});
+    dt_.assign(n, 0.0);
+    diag_.assign(n, 0.0);
+    lambda_.assign(n, {});
+    lambdaV_.assign(n, {});
+    Fi_.assign((mesh_.ni + 1) * mesh_.nj, Cons{});
+    Fj_.assign(mesh_.ni * (mesh_.nj + 1), Cons{});
+}
+
+void FlowSolver::initialize(const Prim& W) {
+    initialize([&](Vec2) { return W; });
+}
+
+void FlowSolver::initialize(const std::function<Prim(Vec2)>& W) {
+    for (int j = 0; j < mesh_.nj; ++j)
+        for (int i = 0; i < mesh_.ni; ++i) {
+            const int c = mesh_.cell(i, j);
+            U_[c] = gas_.toConservative(W(mesh_.centroid[c]));
+        }
+    iter_ = 0;
+}
+
+Vec2 FlowSolver::cellDirection(int i, int j, int dir) const {
+    const auto& m = mesh_;
+    if (dir == 0) {
+        const int jj = std::clamp(j, 0, m.nj - 1);
+        const int a = std::clamp(i, 0, m.ni), b = std::clamp(i + 1, 0, m.ni);
+        return unit(m.Si[m.iface(a, jj)] + m.Si[m.iface(b, jj)]);
+    }
+    const int ii = std::clamp(i, 0, m.ni - 1);
+    const int a = std::clamp(j, 0, m.nj), b = std::clamp(j + 1, 0, m.nj);
+    return unit(m.Sj[m.jface(ii, a)] + m.Sj[m.jface(ii, b)]);
+}
+
+void FlowSolver::primitivesAndGhosts(const std::vector<Cons>& U) {
+    const auto& m = mesh_;
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            W_[c] = gas_.toPrimitive(U[c]);
+        }
+    bc::apply(m, bcs_, gas_, W_);
+}
+
+void FlowSolver::computeGradients() {
+    const auto& m = mesh_;
+    const Real g = gas_.gamma;
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            viscous::Gradient sum{};
+            auto add = [&](int nb, Vec2 S) {  // S points out of c
+                const Prim& a = W_[c];
+                const Prim& b = W_[nb];
+                const Real uf = 0.5 * (a.u + b.u), vf = 0.5 * (a.v + b.v);
+                const Real Tf = 0.5 * (viscous::temperature(a, g) + viscous::temperature(b, g));
+                sum.u = sum.u + uf * S;
+                sum.v = sum.v + vf * S;
+                sum.T = sum.T + Tf * S;
+            };
+            add(m.cell(i - 1, j), -m.Si[m.iface(i, j)]);
+            add(m.cell(i + 1, j), m.Si[m.iface(i + 1, j)]);
+            add(m.cell(i, j - 1), -m.Sj[m.jface(i, j)]);
+            add(m.cell(i, j + 1), m.Sj[m.jface(i, j + 1)]);
+            const Real inv = 1.0 / m.volume[c];
+            grad_[c] = {inv * sum.u, inv * sum.v, inv * sum.T};
+        }
+    // first ghost layer: gradient of the cell on the other side (periodic) or of the adjacent cell
+    for (int j = 0; j < m.nj; ++j) {
+        grad_[m.cell(-1, j)] = grad_[m.cell(m.periodicI ? m.ni - 1 : 0, j)];
+        grad_[m.cell(m.ni, j)] = grad_[m.cell(m.periodicI ? 0 : m.ni - 1, j)];
+    }
+    for (int i = 0; i < m.ni; ++i) {
+        grad_[m.cell(i, -1)] = grad_[m.cell(i, 0)];
+        grad_[m.cell(i, m.nj)] = grad_[m.cell(i, m.nj - 1)];
+    }
+}
+
+void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool firstOrder) {
+    ++evals_;
+    const auto& m = mesh_;
+    primitivesAndGhosts(U);
+    const bool muscl = opt_.muscl && !firstOrder;
+
+    if (muscl) {
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = -1; i <= m.ni; ++i) {
+                const int c = m.cell(i, j);
+                slopeI_[c] = reconstruction::cellSlope(W_[m.cell(i - 1, j)], W_[c], W_[m.cell(i + 1, j)],
+                                                       cellDirection(i, j, 0), std::sqrt(m.volume[c]), gas_, opt_.recon);
+            }
+        for (int j = -1; j <= m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) {
+                const int c = m.cell(i, j);
+                slopeJ_[c] = reconstruction::cellSlope(W_[m.cell(i, j - 1)], W_[c], W_[m.cell(i, j + 1)],
+                                                       cellDirection(i, j, 1), std::sqrt(m.volume[c]), gas_, opt_.recon);
+            }
+    }
+    if (visc_.enabled()) computeGradients();
+
+    auto faceFlux = [&](int L, int Rc, const Vec4& sL, const Vec4& sR, Vec2 S) {
+        reconstruction::FaceStates st = muscl ? reconstruction::faceStatesFromSlopes(W_[L], sL, W_[Rc], sR)
+                                              : reconstruction::FaceStates{W_[L], W_[Rc]};
+        Cons F = flux::roeFlux(st.left, st.right, S, gas_, opt_.roe);
+        if (visc_.enabled()) {
+            const auto gf = viscous::faceGradient(W_[L], W_[Rc], grad_[L], grad_[Rc], m.centroid[L], m.centroid[Rc], gas_.gamma);
+            F = F - viscous::viscousFlux(W_[L], W_[Rc], gf, S, visc_);
+        }
+        return F;
+    };
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i <= m.ni; ++i) {
+            const int L = m.cell(i - 1, j), Rc = m.cell(i, j);
+            Fi_[m.iface(i, j)] = faceFlux(L, Rc, slopeI_[L], slopeI_[Rc], m.Si[m.iface(i, j)]);
+        }
+    for (int j = 0; j <= m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int L = m.cell(i, j - 1), Rc = m.cell(i, j);
+            Fj_[m.jface(i, j)] = faceFlux(L, Rc, slopeJ_[L], slopeJ_[Rc], m.Sj[m.jface(i, j)]);
+        }
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            Cons r = Fi_[m.iface(i + 1, j)] - Fi_[m.iface(i, j)] + Fj_[m.jface(i, j + 1)] - Fj_[m.jface(i, j)];
+            if (!source_.empty()) r = r - m.volume[c] * source_[c];
+            R[c] = r;
+        }
+}
+
+Real FlowSolver::rms(const std::vector<Cons>& R) const {
+    Real s = 0.0;
+    for (int j = 0; j < mesh_.nj; ++j)
+        for (int i = 0; i < mesh_.ni; ++i) {
+            const int c = mesh_.cell(i, j);
+            const Real r = R[c].rho / mesh_.volume[c];
+            s += r * r;
+        }
+    return std::sqrt(s / (static_cast<Real>(mesh_.ni) * mesh_.nj));
+}
+
+Real FlowSolver::computeResidual() {
+    residual(U_, R_, iter_ < opt_.firstOrderIterations);
+    return rms(R_);
+}
+
+void FlowSolver::localTimeStep(Real cfl) {
+    const auto& m = mesh_;
+    const Real visFactor = std::max(4.0 / 3.0, gas_.gamma / visc_.prandtl);
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            const Prim& W = W_[c];
+            const Real a = gas_.soundSpeed(W);
+            const Vec2 Si = 0.5 * (m.Si[m.iface(i, j)] + m.Si[m.iface(i + 1, j)]);
+            const Vec2 Sj = 0.5 * (m.Sj[m.jface(i, j)] + m.Sj[m.jface(i, j + 1)]);
+            const Real lc = std::fabs(W.u * Si.x + W.v * Si.y) + a * norm(Si) + std::fabs(W.u * Sj.x + W.v * Sj.y) + a * norm(Sj);
+            Real lv = 0.0;
+            if (visc_.enabled()) {
+                const Real mu = visc_.viscosity(viscous::temperature(W, gas_.gamma));
+                lv = visFactor * mu / W.rho * (dot(Si, Si) + dot(Sj, Sj)) / m.volume[c];
+            }
+            dt_[c] = cfl * m.volume[c] / (lc + 4.0 * lv);
+        }
+}
+
+int FlowSolver::lusgs() {
+    const auto& m = mesh_;
+    const Real omega = opt_.lusgsOmega;
+    const Real visFactor = std::max(4.0 / 3.0, gas_.gamma / visc_.prandtl);
+    // neighbours: 0 = (i-1), 1 = (i+1), 2 = (j-1), 3 = (j+1); area vector out of the cell
+    auto area = [&](int i, int j, int k) -> Vec2 {
+        switch (k) {
+            case 0: return -m.Si[m.iface(i, j)];
+            case 1: return m.Si[m.iface(i + 1, j)];
+            case 2: return -m.Sj[m.jface(i, j)];
+            default: return m.Sj[m.jface(i, j + 1)];
+        }
+    };
+    const int di[4] = {-1, 1, 0, 0}, dj[4] = {0, 0, -1, 1};
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            Real sum = 0.0, sumV = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                const Vec2 S = area(i, j, k);
+                const Prim f = average(W_[c], W_[m.cell(i + di[k], j + dj[k])]);
+                lambda_[c][k] = std::fabs(f.u * S.x + f.v * S.y) + gas_.soundSpeed(f) * norm(S);
+                lambdaV_[c][k] = 0.0;
+                if (visc_.enabled()) {
+                    const Real mu = visc_.viscosity(viscous::temperature(f, gas_.gamma));
+                    lambdaV_[c][k] = visFactor * mu / f.rho * dot(S, S) / m.volume[c];
+                }
+                sum += lambda_[c][k];
+                sumV += lambdaV_[c][k];
+            }
+            diag_[c] = m.volume[c] / dt_[c] + 0.5 * omega * sum + sumV;
+        }
+    // off-diagonal block times dU of interior neighbour nb, seen from cell c through face k
+    auto offDiagonal = [&](int c, int k, int nb, Vec2 S) {
+        const Prim Wn = gas_.toPrimitive(U_[nb]);
+        const Prim Wp = gas_.toPrimitive(U_[nb] + dU_[nb]);
+        const Cons dF = flux::physicalFlux(Wp, S, gas_) - flux::physicalFlux(Wn, S, gas_);
+        return 0.5 * (dF - (omega * lambda_[c][k]) * dU_[nb]) - lambdaV_[c][k] * dU_[nb];
+    };
+    std::fill(dU_.begin(), dU_.end(), Cons{});
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            Cons rhs = -1.0 * R_[c];
+            for (int k : {0, 2}) {
+                if (!m.interior(i + di[k], j + dj[k])) continue;
+                rhs = rhs - offDiagonal(c, k, m.cell(i + di[k], j + dj[k]), area(i, j, k));
+            }
+            dU_[c] = (1.0 / diag_[c]) * rhs;
+        }
+    for (int j = m.nj - 1; j >= 0; --j)
+        for (int i = m.ni - 1; i >= 0; --i) {
+            const int c = m.cell(i, j);
+            Cons corr{};
+            for (int k : {1, 3}) {
+                if (!m.interior(i + di[k], j + dj[k])) continue;
+                corr = corr + offDiagonal(c, k, m.cell(i + di[k], j + dj[k]), area(i, j, k));
+            }
+            dU_[c] = dU_[c] - (1.0 / diag_[c]) * corr;
+        }
+    int bad = 0;
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            if (!positiveUpdate(U_[c], dU_[c], gas_)) ++bad;
+        }
+    return bad;
+}
+
+Monitor FlowSolver::iterate() {
+    const bool firstOrder = iter_ < opt_.firstOrderIterations;
+    if (bcs_.vortex.enabled && iter_ > 0) {
+        // Kutta-Joukowski: Gamma = L / (rho_inf U_inf), lift normal to the free stream (rho_inf = 1)
+        const Prim& f = bcs_.freeStream;
+        const Real U = std::sqrt(f.u * f.u + f.v * f.v);
+        const Vec2 F = loads(bcs_.vortex.centre).force;
+        bcs_.vortex.circulation = (-F.x * f.v + F.y * f.u) / (U * U);
+    }
+    const Real ramp = opt_.cflRampIterations > 0 ? std::min(1.0, static_cast<Real>(iter_) / opt_.cflRampIterations) : 1.0;
+    const Real cfl = opt_.cflStart + (opt_.cfl - opt_.cflStart) * ramp;
+    Monitor mon;
+    mon.iteration = iter_;
+    residual(U_, R_, firstOrder);
+    mon.residual = rms(R_);
+    if (!std::isfinite(mon.residual)) throw std::runtime_error("solver: residual is not finite (diverged)");
+    localTimeStep(cfl);
+    if (opt_.integrator == Integrator::LUSGS) {
+        mon.rejected = lusgs();
+    } else {
+        static const Real alpha[4] = {0.25, 1.0 / 3.0, 0.5, 1.0};
+        U0_ = U_;
+        for (int stage = 0; stage < 4; ++stage) {
+            if (stage > 0) residual(U_, R_, firstOrder);
+            for (int j = 0; j < mesh_.nj; ++j)
+                for (int i = 0; i < mesh_.ni; ++i) {
+                    const int c = mesh_.cell(i, j);
+                    Cons next = U0_[c] - (alpha[stage] * dt_[c] / mesh_.volume[c]) * R_[c];
+                    if (!(next.rho > 0.0 && gas_.toPrimitive(next).p > 0.0)) {
+                        ++mon.rejected;
+                        next = U_[c];
+                    }
+                    U_[c] = next;
+                }
+        }
+    }
+    ++iter_;
+    return mon;
+}
+
+long FlowSolver::run(long maxIter, Real relTol, Real absTol, const std::function<bool(const Monitor&)>& onIteration) {
+    Real first = -1.0;
+    long n = 0;
+    while (n < maxIter) {
+        const Monitor mon = iterate();
+        ++n;
+        // reference for the relative drop: first non-zero residual (a fluid at rest driven only by a
+        // moving wall starts with R_rho = 0), reset when the scheme switches to MUSCL
+        if (first <= 0.0 || (opt_.firstOrderIterations > 0 && mon.iteration == opt_.firstOrderIterations)) first = mon.residual;
+        if (onIteration && !onIteration(mon)) break;
+        if ((absTol > 0.0 && mon.residual <= absTol) || (first > 0.0 && mon.residual / first <= relTol)) break;
+    }
+    computeResidual();  // leave primitives, ghosts and gradients consistent with the final state
+    return n;
+}
+
+Loads FlowSolver::loads(Vec2 refPoint) const {
+    Loads out;
+    const auto& m = mesh_;
+    const Real pInf = bcs_.freeStream.p;
+    for (int s = 0; s < static_cast<int>(bcs_.segments.size()); ++s) {
+        const auto& seg = bcs_.segments[s];
+        if (!bc::isWall(seg.type)) continue;
+        const int end = seg.end < 0 ? bc::sideLength(m, seg.side) : seg.end;
+        for (int k = seg.begin; k < end; ++k) {
+            const Vec2 S = bc::inwardArea(m, seg.side, k);
+            const Vec2 n = (1.0 / norm(S)) * S;
+            const int ci = bc::interiorCell(m, seg.side, k, 0), cg = bc::ghostCell(m, seg.side, k, 0);
+            const Prim& Wi = W_[ci];
+            const Prim& Wg = W_[cg];
+            const Real p = 0.5 * (Wi.p + Wg.p);
+            Vec2 traction = -(p - pInf) * S;
+            Real tauWall = 0.0;
+            if (visc_.enabled() && seg.type == bc::Type::NoSlipWall) {
+                const auto g = viscous::faceGradient(Wi, Wg, grad_[ci], grad_[cg], m.centroid[ci], m.centroid[cg], gas_.gamma);
+                const Real T = 0.5 * (viscous::temperature(Wi, gas_.gamma) + viscous::temperature(Wg, gas_.gamma));
+                const auto t = viscous::stress(g, visc_.viscosity(T));
+                const Vec2 tn{t.xx * n.x + t.xy * n.y, t.xy * n.x + t.yy * n.y};
+                traction = traction + norm(S) * tn;
+                tauWall = dot(tn, Vec2{n.y, -n.x});
+            }
+            // face centre
+            Vec2 a, b;
+            switch (seg.side) {
+                case bc::Side::IMin: a = m.node(0, k); b = m.node(0, k + 1); break;
+                case bc::Side::IMax: a = m.node(m.ni, k); b = m.node(m.ni, k + 1); break;
+                case bc::Side::JMin: a = m.node(k, 0); b = m.node(k + 1, 0); break;
+                case bc::Side::JMax: a = m.node(k, m.nj); b = m.node(k + 1, m.nj); break;
+            }
+            const Vec2 xf = 0.5 * (a + b);
+            out.force = out.force + traction;
+            out.moment += cross(xf - refPoint, traction);
+            out.surface.push_back({xf, n, p, tauWall, s});
+        }
+    }
+    return out;
+}
+
+}  // namespace cfd2d::solver

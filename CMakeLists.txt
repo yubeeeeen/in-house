@@ -41,6 +41,22 @@ add_library(cfd2d_reconstruction src/reconstruction/muscl.cpp)
 target_include_directories(cfd2d_reconstruction PUBLIC src)
 target_compile_options(cfd2d_reconstruction PRIVATE -Wall -Wextra -Wpedantic)
 
+# structured-grid flow solver: mesh, boundary conditions, viscous flux, residual / time stepping, I/O
+add_library(cfd2d_solver
+  src/mesh/structured_mesh.cpp src/bc/boundary.cpp src/viscous/viscous.cpp
+  src/solver/flow_solver.cpp src/solver/case_setup.cpp src/io/config.cpp src/io/output.cpp)
+target_include_directories(cfd2d_solver PUBLIC src)
+target_link_libraries(cfd2d_solver PUBLIC cfd2d_flux cfd2d_reconstruction)
+target_compile_options(cfd2d_solver PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(cfd2d src/app/main.cpp)
+target_link_libraries(cfd2d PRIVATE cfd2d_solver)
+
+# order-of-accuracy check of the flow solver (Euler / Navier-Stokes MMS, Cartesian or wavy grid)
+add_executable(ns_mms verification/ns_mms/ns_mms.cpp)
+target_include_directories(ns_mms PRIVATE verification)
+target_link_libraries(ns_mms PRIVATE cfd2d_solver)
+
 # domain decomposition (no MPI inside, so the serial unit tests can check it)
 add_library(cfd2d_parallel verification/parallel/local_mesh.cpp)
 target_include_directories(cfd2d_parallel PUBLIC src verification)
@@ -66,9 +82,9 @@ endif()
 if(CFD2D_BUILD_TESTS)
   enable_testing()
   add_executable(cfd2d_tests tests/test_main.cpp tests/test_gas.cpp tests/test_roe.cpp tests/test_muscl.cpp tests/test_diagnostics.cpp
-                 tests/test_partition.cpp)
+                 tests/test_partition.cpp tests/test_solver_modules.cpp)
   target_include_directories(cfd2d_tests PRIVATE third_party verification)
-  target_link_libraries(cfd2d_tests PRIVATE cfd2d_flux cfd2d_reconstruction cfd2d_parallel)
+  target_link_libraries(cfd2d_tests PRIVATE cfd2d_flux cfd2d_reconstruction cfd2d_parallel cfd2d_solver)
   target_compile_options(cfd2d_tests PRIVATE -Wall -Wextra)
   add_test(NAME unit COMMAND cfd2d_tests)
 

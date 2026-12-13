@@ -11,6 +11,12 @@
 | gas (일부) | `src/gas/ideal_gas.hpp` | `Prim`, `Cons`, 음속·총엔탈피·보존변수 변환 |
 | **flux** | `src/flux/roe.hpp`, `roe.cpp` | 1차 Roe 플럭스 + Harten 엔트로피 보정 |
 | **reconstruction** | `src/reconstruction/muscl.hpp`, `muscl.cpp` | MUSCL 재구성, 리미터 3종, 원시/특성 변수 |
+| **mesh** | `src/mesh/structured_mesh.*` | 단일 블록 곡선 정렬 격자, ghost 2층, 면적 벡터·체적·중심, Plot3D 입출력, O-격자(주기) |
+| **bc** | `src/bc/boundary.*` | ghost 셀 경계조건: 원방(+점와류), 초음속 유입, 외삽, 정압 출구, 미끄럼 벽, 대칭, 점착 벽(이동·등온), 주기, Dirichlet |
+| **viscous** | `src/viscous/viscous.*` | 층류 점성 플럭스, Green–Gauss 셀 기울기 + 면 법선 보정, Sutherland |
+| **solver** | `src/solver/flow_solver.*`, `case_setup.*` | 잔차(Roe + MUSCL − 점성 − 소스), 국소 Δt, RK4 / LU-SGS, 벽 하중 |
+| **io** | `src/io/config.*`, `output.*` | 케이스 파일(`key = value`), VTK·CSV 출력 |
+| 실행 파일 | `src/app/main.cpp` | `cfd2d CASE.cfg [key=value ...]` — [케이스 파일 설명](docs/case_file.md) |
 
 ### flux 모듈 함수
 
@@ -129,3 +135,22 @@ python3 tools/parallel/scaling.py --partition block                             
 | `roeFlux` | **균일 유동에서 = 물리 플럭스**, **좌우 교환 시 F(L,R,S) = −F(R,L,−S)**, \|S\|에 비례, 초음속에서 완전 풍상, 엔트로피 보정은 음속점 근처에서만 작동 |
 
 상태 5개 × 면 벡터 5개의 모든 조합으로 돌리며, 허용 오차는 상대 1e−11 ~ 1e−13.
+
+## 솔버 실행과 검증 케이스 (`cases/`, `verification/VALIDATION.md`)
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+tools/validation/run_validation.sh           # 격자 생성 → 모든 케이스 실행 → 기준값과 비교 (약 15분)
+build/cfd2d cases/wedge/case.cfg             # 케이스 하나 (격자는 tools/grids/make_grids.py로 먼저 생성)
+python3 tools/mms/run_order_study.py --exe build/ns_mms --order 2 -- --mu 0.01 --grid wavy   # 점성 MMS, 곡선 격자
+```
+
+| 케이스 | 기준 | 결과 요약 |
+|---|---|---|
+| Navier–Stokes / Euler MMS (직교, 비직교 격자) | 이론 차수 2 | 가장 조밀한 쌍에서 1.85–2.08 |
+| 초음속 압축 경사면 M = 2, 10° | 경사 충격파 정해 | 충격파 각 +0.014°, p2/p1 +0.005 % |
+| NACA 0012 Euler M = 0.5, α = 1.25° | 패널법 + 압축성 보정, 가짜 항력 → 0 | VALIDATION.md |
+| NACA 0012 Euler M = 0.8, α = 1.25° | 격자 수렴 | VALIDATION.md |
+| 층류 평판 Re = 1e5 | Blasius | Cf 1.7 % 이내, CD +1.3 % |
+| Lid-driven cavity Re = 100 | Ghia et al. (1982) | u 0.6 %, v 1.0 % (U_lid 기준) |
+| 음속 희박파 (1D) | 정확한 Riemann 해 | 엔트로피 보정 없으면 팽창 충격 → 보정으로 제거 |

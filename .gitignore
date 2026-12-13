@@ -2,3 +2,13 @@ build/
 __pycache__/
 *.pyc
 build-petsc/
+# solver outputs and generated grids under cases/ (regenerate with tools/validation/run_validation.sh)
+cases/**/*.p3d
+cases/**/*.vtk
+cases/**/*.log
+cases/**/*_cells.csv
+cases/**/*_history.csv
+cases/**/*_surface.csv
+cases/**/*_summary.txt
+build-asan/
+cases/**/*.png

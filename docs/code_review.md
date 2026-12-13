@@ -7,10 +7,10 @@
 | # | 분류 | 위치 | 내용 | 조치 |
 |---|---|---|---|---|
 | 1 | 테스트 안 된 경로 | `verification/mms/*`, `tools/mms/*` | MMS 하네스, LU-SGS, Sod가 ctest에 없었다 (수동 스크립트만) | **처리함**: 회귀 세트 9개 케이스를 ctest/CI에 등록 |
-| 2 | 테스트 공백 | `src/flux/roe.hpp:59` | 엔트로피 보정은 MMS(아음속)에서 한 번도 작동하지 않는다. 계수를 0.1→0.11로 바꿨을 때 MMS 케이스는 하나도 실패하지 않았고 Sod 4개만 실패했다 | 음속점이 있는 검증 케이스(초음속 MMS 또는 Sod 변형)를 회귀 세트에 유지·추가 |
-| 3 | 숨은 상태 | `verification/mms/mms_euler.cpp:127` | `computeResidual` 안의 `static ResidualWork` — 격자가 다른 두 계산이나 스레드/MPI에서 공유되면 틀린다 | ⑧ 1단계(면 목록 잔차)에서 명시적 workspace 객체로 바꿈 |
+| 2 | 테스트 공백 | `src/flux/roe.hpp:59` | 엔트로피 보정은 MMS(아음속)에서 한 번도 작동하지 않는다. 계수를 0.1→0.11로 바꿨을 때 MMS 케이스는 하나도 실패하지 않았고 Sod 4개만 실패했다 | **처리함**: 음속 희박파 Riemann 문제(1차·van Albada)와 NACA0012 천음속을 회귀 세트에 추가. 0.1→0.11 변이를 Sod 4 + 음속 희박파 2 + NACA 1 케이스가 잡음 |
+| 3 | 숨은 상태 | `verification/mms/mms_euler.cpp:127` | `computeResidual` 안의 `static ResidualWork` — 격자가 다른 두 계산이나 스레드/MPI에서 공유되면 틀린다 | 새 솔버(`src/solver`)는 멤버 workspace를 씀. `mms_euler` 하네스에는 남아 있음 |
 | 4 | 검사 누락 | `src/flux/roe.cpp:20,33` | 밀도·음속² 양수 검사가 `assert`뿐이라 Release에서는 NaN이 그대로 퍼진다 | 핫 경로에는 두고, 솔버 루프에서 잔차 NaN 검사(하네스에는 있음)를 모듈 수준으로 올림 |
-| 5 | 하드코딩된 경계조건 | `mms_euler.cpp` ghost 채우기, `sod1d.cpp:fillGhosts` | 경계조건이 하네스마다 직접 구현됨(MMS: 정해 Dirichlet, Sod: 0-기울기). 설계 문서의 `bc` 모듈이 없다 | cavity·평판·NACA0012의 전제 조건. 설계 문서 2단계에서 `bc` 모듈로 |
+| 5 | 하드코딩된 경계조건 | `mms_euler.cpp` ghost 채우기, `sod1d.cpp:fillGhosts` | 경계조건이 하네스마다 직접 구현됨(MMS: 정해 Dirichlet, Sod: 0-기울기). 설계 문서의 `bc` 모듈이 없다 | **처리함**: `src/bc` 모듈(ghost 셀, 9종). 하네스(MMS·Sod)는 검증용으로 그대로 둠 |
 | 6 | 비대해진 하네스 | `mms_euler.cpp` (659줄) | 격자, 잔차, RK4, LU-SGS, PETSc Newton, CLI, 출력이 한 파일에 있음 | LU-SGS·Newton은 `src/time`으로 (설계 문서 5단계), 잔차는 ⑧ 1단계에서 분리 |
 
 ## P2: 유지보수 비용

@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Grid generators for the validation cases (2D Plot3D, single block, ASCII).
+
+  naca0012 : O-grid around the NACA 0012 airfoil (sharp trailing edge, chord 1)
+  wedge    : channel with a compression ramp on the lower wall
+  cavity   : unit square, nodes clustered towards all four walls (tanh)
+  plate    : flat plate domain, x clustered at the leading edge, y at the wall
+  wavy     : smooth, non-orthogonal grid on [0,1]^2 for the MMS metric test
+
+usage:
+  make_grids.py naca0012 OUT.p3d [--ni 256 --nj 128 --radius 100 --wall 2e-3]
+  make_grids.py wedge OUT.p3d [--ni 120 --nj 80 --angle 10]
+  make_grids.py cavity OUT.p3d [--n 128 --beta 1.5]
+  make_grids.py plate OUT.p3d [--ni 120 --nj 80 --wall 2e-4]
+  make_grids.py wavy OUT.p3d [--n 32 --amp 0.05]
+Node counts are cells + 1.
+"""
+import argparse
+import math
+import sys
+
+import numpy as np
+
+
+def write_p3d(path, x, y):
+    """x, y: arrays of shape (nj+1, ni+1) (i fastest when flattened)."""
+    nj1, ni1 = x.shape
+    with open(path, "w") as f:
+        f.write(f"1\n{ni1} {nj1}\n")
+        np.savetxt(f, x.reshape(-1), fmt="%.16e")
+        np.savetxt(f, y.reshape(-1), fmt="%.16e")
+    area = cell_areas(x, y)
+    print(f"{path}: {ni1 - 1} x {nj1 - 1} cells, min area {area.min():.3e}, max/min {area.max() / area.min():.3e}")
+    if area.min() <= 0:
+        sys.exit("non-positive cell area: grid is folded or clockwise")
+
+
+def cell_areas(x, y):
+    # shoelace on (i,j),(i+1,j),(i+1,j+1),(i,j+1)
+    x1, x2, x3, x4 = x[:-1, :-1], x[:-1, 1:], x[1:, 1:], x[1:, :-1]
+    y1, y2, y3, y4 = y[:-1, :-1], y[:-1, 1:], y[1:, 1:], y[1:, :-1]
+    return 0.5 * ((x1 * y2 - x2 * y1) + (x2 * y3 - x3 * y2) + (x3 * y4 - x4 * y3) + (x4 * y1 - x1 * y4))
+
+
+def geometric(n, first, total):
+    """n intervals summing to `total` with first interval `first` (growth ratio by bisection)."""
+    if abs(first * n - total) < 1e-14 * total:
+        return np.linspace(0.0, total, n + 1)
+    lo, hi = (1.0 + 1e-12, 10.0) if first * n < total else (1e-6, 1.0 - 1e-12)
+    for _ in range(200):
+        r = 0.5 * (lo + hi)
+        s = first * (r**n - 1.0) / (r - 1.0)
+        if (s > total) == (first * n < total):
+            hi = r
+        else:
+            lo = r
+    d = first * r ** np.arange(n)
+    return np.concatenate([[0.0], np.cumsum(d) * total / d.sum()])
+
+
+def tanh_two_sided(n, beta):
+    """n intervals on [0,1], clustered at both ends; beta = 0 is uniform."""
+    s = np.linspace(0.0, 1.0, n + 1)
+    if beta == 0:
+        return s
+    return 0.5 * (1.0 + np.tanh(beta * (2.0 * s - 1.0)) / math.tanh(beta))
+
+
+def naca0012_y(x):
+    # sharp trailing edge (last coefficient -0.1036, as in the NASA TMR / Vassberg-Jameson definition)
+    return 0.6 * (0.2969 * np.sqrt(x) - 0.1260 * x - 0.3516 * x**2 + 0.2843 * x**3 - 0.1036 * x**4)
+
+
+def naca0012(a):
+    ni = a.ni
+    # surface parameter: theta in [0, 2 pi), x = (1 + cos theta)/2 clusters at LE and TE.
+    # i = 0 at the trailing edge, running clockwise (lower surface first) so that +i x +j is out of the plane
+    # with j pointing away from the body.
+    t = np.linspace(0.0, 2.0 * math.pi, ni + 1)
+    xs = 0.5 * (1.0 + np.cos(t))
+    ys = -np.sign(np.sin(t)) * naca0012_y(xs)
+    ys[0] = ys[-1] = 0.0
+    # outward normals: perpendicular to the surface tangent
+    dx, dy = np.gradient(xs), np.gradient(ys)
+    dx[0] = dx[-1] = 0.5 * (dx[1] + dx[-2])
+    dy[0] = dy[-1] = 0.5 * (dy[1] + dy[-2])
+    nrm = np.hypot(dx, dy)
+    nx, ny = -dy / nrm, dx / nrm
+    nx[0] = nx[-1] = 1.0  # trailing edge: bisector
+    ny[0] = ny[-1] = 0.0
+    # outer circle: points at the same angle as the surface parameter, centre at mid chord
+    cx, cy = 0.5 + a.radius * np.cos(-t), a.radius * np.sin(-t)
+    # radial distribution: first spacing `wall`, total distance varies per i, so use a normalized stretch
+    d = geometric(a.nj, a.wall, a.radius) / a.radius  # in [0, 1]
+    x = np.empty((a.nj + 1, ni + 1))
+    y = np.empty_like(x)
+    for j, s in enumerate(d):
+        # blend: near the wall march along the normal, far away go straight to the circle
+        dist = s * a.radius
+        w = math.exp(-dist / a.blend)
+        px_n, py_n = xs + dist * nx, ys + dist * ny
+        px_r, py_r = (1.0 - s) * xs + s * cx, (1.0 - s) * ys + s * cy
+        x[j] = w * px_n + (1.0 - w) * px_r
+        y[j] = w * py_n + (1.0 - w) * py_r
+    x[:, -1], y[:, -1] = x[:, 0], y[:, 0]
+    # Laplace smoothing away from the wall layers removes kinks from the blend
+    for _ in range(a.smooth):
+        x[2:-1, 1:-1] = 0.25 * (x[1:-2, 1:-1] + x[3:, 1:-1] + x[2:-1, :-2] + x[2:-1, 2:]) * 0.5 + 0.5 * x[2:-1, 1:-1]
+        y[2:-1, 1:-1] = 0.25 * (y[1:-2, 1:-1] + y[3:, 1:-1] + y[2:-1, :-2] + y[2:-1, 2:]) * 0.5 + 0.5 * y[2:-1, 1:-1]
+    write_p3d(a.out, x, y)
+
+
+def wedge(a):
+    xs = np.linspace(0.0, a.length, a.ni + 1)
+    ramp = np.where(xs > a.corner, (xs - a.corner) * math.tan(math.radians(a.angle)), 0.0)
+    s = np.linspace(0.0, 1.0, a.nj + 1)
+    x = np.tile(xs, (a.nj + 1, 1))
+    y = ramp[None, :] + s[:, None] * (a.height - ramp[None, :])
+    write_p3d(a.out, x, y)
+
+
+def cavity(a):
+    s = tanh_two_sided(a.n, a.beta)
+    x, y = np.meshgrid(s, s)
+    write_p3d(a.out, x, y)
+
+
+def plate(a):
+    # x: [x0, 1], the plate starts at x = 0; clustered towards the leading edge from both sides
+    n_up = a.ni // 5
+    up = -geometric(n_up, a.le, -a.x0)[::-1]  # x0 .. 0
+    down = geometric(a.ni - n_up, a.le, 1.0)  # 0 .. 1
+    xs = np.concatenate([up[:-1], down])
+    ys = geometric(a.nj, a.wall, a.height)
+    x, y = np.meshgrid(xs, ys)
+    write_p3d(a.out, x, y)
+    print(f"  plate starts at i = {n_up} (x = {xs[n_up]:.3g})")
+
+
+def wavy(a):
+    s = np.linspace(0.0, 1.0, a.n + 1)
+    X, Y = np.meshgrid(s, s)
+    x = X + a.amp * np.sin(2 * math.pi * X) * np.sin(2 * math.pi * Y)
+    y = Y + a.amp * np.sin(2 * math.pi * X) * np.sin(2 * math.pi * Y) * 0.8
+    write_p3d(a.out, x, y)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="kind", required=True)
+    p = sub.add_parser("naca0012")
+    p.add_argument("out")
+    p.add_argument("--ni", type=int, default=256)
+    p.add_argument("--nj", type=int, default=128)
+    p.add_argument("--radius", type=float, default=100.0)
+    p.add_argument("--wall", type=float, default=2e-3)
+    p.add_argument("--blend", type=float, default=0.3)
+    p.add_argument("--smooth", type=int, default=0)
+    p.set_defaults(fn=naca0012)
+    p = sub.add_parser("wedge")
+    p.add_argument("out")
+    p.add_argument("--ni", type=int, default=120)
+    p.add_argument("--nj", type=int, default=80)
+    p.add_argument("--angle", type=float, default=10.0)
+    p.add_argument("--corner", type=float, default=0.25)
+    p.add_argument("--length", type=float, default=1.5)
+    p.add_argument("--height", type=float, default=1.2)
+    p.set_defaults(fn=wedge)
+    p = sub.add_parser("cavity")
+    p.add_argument("out")
+    p.add_argument("--n", type=int, default=128)
+    p.add_argument("--beta", type=float, default=1.5)
+    p.set_defaults(fn=cavity)
+    p = sub.add_parser("plate")
+    p.add_argument("out")
+    p.add_argument("--ni", type=int, default=120)
+    p.add_argument("--nj", type=int, default=80)
+    p.add_argument("--x0", type=float, default=-0.5)
+    p.add_argument("--le", type=float, default=2e-3)
+    p.add_argument("--wall", type=float, default=2e-4)
+    p.add_argument("--height", type=float, default=1.0)
+    p.set_defaults(fn=plate)
+    p = sub.add_parser("wavy")
+    p.add_argument("out")
+    p.add_argument("--n", type=int, default=32)
+    p.add_argument("--amp", type=float, default=0.05)
+    p.set_defaults(fn=wavy)
+    a = ap.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,61 +1,268 @@
 {
   "_comment": "Benchmark regression cases. 'args' go to the executable; 'kind' selects how metrics are parsed. Pending cases need modules that do not exist yet and are reported as skipped.",
   "mms_first_32": {
-    "kind": "mms", "exe": "mms_euler",
-    "args": ["32", "--scheme", "first"],
-    "rtol": 1e-9, "iterations_rtol": 0.02,
+    "kind": "mms",
+    "exe": "mms_euler",
+    "args": [
+      "32",
+      "--scheme",
+      "first"
+    ],
+    "rtol": 1e-09,
+    "iterations_rtol": 0.02,
     "about": "first-order Roe, MMS steady state (RK4, local dt)"
   },
   "mms_muscl_none_32": {
-    "kind": "mms", "exe": "mms_euler",
-    "args": ["32", "--scheme", "muscl", "--limiter", "none"],
-    "rtol": 1e-9, "iterations_rtol": 0.02,
+    "kind": "mms",
+    "exe": "mms_euler",
+    "args": [
+      "32",
+      "--scheme",
+      "muscl",
+      "--limiter",
+      "none"
+    ],
+    "rtol": 1e-09,
+    "iterations_rtol": 0.02,
     "about": "unlimited MUSCL, second order"
   },
   "mms_muscl_vanalbada_char_32": {
-    "kind": "mms", "exe": "mms_euler",
-    "args": ["32", "--scheme", "muscl", "--limiter", "vanalbada", "--vars", "characteristic", "--tol", "1e-11", "--max-iter", "3000"],
-    "rtol": 1e-8, "iterations_rtol": 0.02,
+    "kind": "mms",
+    "exe": "mms_euler",
+    "args": [
+      "32",
+      "--scheme",
+      "muscl",
+      "--limiter",
+      "vanalbada",
+      "--vars",
+      "characteristic",
+      "--tol",
+      "1e-11",
+      "--max-iter",
+      "3000"
+    ],
+    "rtol": 1e-08,
+    "iterations_rtol": 0.02,
     "about": "limited MUSCL in characteristic variables (limiter chattering path; fixed iteration cap)"
   },
   "mms_lusgs_32": {
-    "kind": "mms", "exe": "mms_euler",
-    "args": ["32", "--scheme", "muscl", "--limiter", "none", "--init", "uniform", "--tol", "1e-10", "--integrator", "lusgs", "--cfl", "1000"],
-    "rtol": 1e-8, "iterations_rtol": 0.02,
+    "kind": "mms",
+    "exe": "mms_euler",
+    "args": [
+      "32",
+      "--scheme",
+      "muscl",
+      "--limiter",
+      "none",
+      "--init",
+      "uniform",
+      "--tol",
+      "1e-10",
+      "--integrator",
+      "lusgs",
+      "--cfl",
+      "1000"
+    ],
+    "rtol": 1e-08,
+    "iterations_rtol": 0.02,
     "about": "LU-SGS convergence: iteration count and solution"
   },
   "mms_truncation_32": {
-    "kind": "mms", "exe": "mms_euler",
-    "args": ["32", "--scheme", "first", "--truncation"],
-    "rtol": 1e-9, "iterations_rtol": 0.0,
+    "kind": "mms",
+    "exe": "mms_euler",
+    "args": [
+      "32",
+      "--scheme",
+      "first",
+      "--truncation"
+    ],
+    "rtol": 1e-09,
+    "iterations_rtol": 0.0,
     "about": "truncation error R(U_exact)/V"
   },
   "sod_first": {
-    "kind": "sod", "exe": "sod1d", "args": ["200", "--scheme", "first"],
-    "rtol": 1e-9, "about": "Sod, first-order Roe"
+    "kind": "sod",
+    "exe": "sod1d",
+    "args": [
+      "200",
+      "--scheme",
+      "first"
+    ],
+    "rtol": 1e-09,
+    "about": "Sod, first-order Roe"
   },
   "sod_minmod_primitive": {
-    "kind": "sod", "exe": "sod1d", "args": ["200", "--scheme", "muscl", "--limiter", "minmod", "--vars", "primitive"],
-    "rtol": 1e-9, "about": "Sod, MUSCL minmod"
+    "kind": "sod",
+    "exe": "sod1d",
+    "args": [
+      "200",
+      "--scheme",
+      "muscl",
+      "--limiter",
+      "minmod",
+      "--vars",
+      "primitive"
+    ],
+    "rtol": 1e-09,
+    "about": "Sod, MUSCL minmod"
   },
   "sod_vanalbada_characteristic": {
-    "kind": "sod", "exe": "sod1d", "args": ["200", "--scheme", "muscl", "--limiter", "vanalbada", "--vars", "characteristic"],
-    "rtol": 1e-9, "about": "Sod, MUSCL van Albada, characteristic variables"
+    "kind": "sod",
+    "exe": "sod1d",
+    "args": [
+      "200",
+      "--scheme",
+      "muscl",
+      "--limiter",
+      "vanalbada",
+      "--vars",
+      "characteristic"
+    ],
+    "rtol": 1e-09,
+    "about": "Sod, MUSCL van Albada, characteristic variables"
   },
   "sod_venkat_k05": {
-    "kind": "sod", "exe": "sod1d", "args": ["200", "--scheme", "muscl", "--limiter", "venkat", "--venkat-k", "0.5"],
-    "rtol": 1e-9, "about": "Sod, MUSCL Venkatakrishnan K = 0.5"
+    "kind": "sod",
+    "exe": "sod1d",
+    "args": [
+      "200",
+      "--scheme",
+      "muscl",
+      "--limiter",
+      "venkat",
+      "--venkat-k",
+      "0.5"
+    ],
+    "rtol": 1e-09,
+    "about": "Sod, MUSCL Venkatakrishnan K = 0.5"
+  },
+  "sonic_rarefaction_first": {
+    "kind": "riemann",
+    "exe": "sod1d",
+    "args": [
+      "200",
+      "--scheme",
+      "first",
+      "--left",
+      "1,0.75,1",
+      "--right",
+      "0.125,0,0.1"
+    ],
+    "left": [
+      1.0,
+      0.75,
+      1.0
+    ],
+    "right": [
+      0.125,
+      0.0,
+      0.1
+    ],
+    "fan": [
+      0.3,
+      0.55
+    ],
+    "rtol": 1e-09,
+    "about": "Riemann problem with a sonic rarefaction (Toro test 1), first-order Roe: exercises the entropy fix"
+  },
+  "sonic_rarefaction_vanalbada": {
+    "kind": "riemann",
+    "exe": "sod1d",
+    "args": [
+      "200",
+      "--scheme",
+      "muscl",
+      "--limiter",
+      "vanalbada",
+      "--left",
+      "1,0.75,1",
+      "--right",
+      "0.125,0,0.1"
+    ],
+    "left": [
+      1.0,
+      0.75,
+      1.0
+    ],
+    "right": [
+      0.125,
+      0.0,
+      0.1
+    ],
+    "fan": [
+      0.3,
+      0.55
+    ],
+    "rtol": 1e-09,
+    "about": "sonic rarefaction, MUSCL van Albada"
+  },
+  "ns_mms_cartesian_16": {
+    "kind": "mms",
+    "exe": "ns_mms",
+    "args": [
+      "16",
+      "--mu",
+      "0.01"
+    ],
+    "rtol": 1e-08,
+    "iterations_rtol": 0.02,
+    "about": "Navier-Stokes MMS through the flow solver, 16^2 Cartesian, LU-SGS to 1e-10"
+  },
+  "ns_mms_wavy_16": {
+    "kind": "mms",
+    "exe": "ns_mms",
+    "args": [
+      "16",
+      "--mu",
+      "0.01",
+      "--grid",
+      "wavy"
+    ],
+    "rtol": 1e-08,
+    "iterations_rtol": 0.02,
+    "about": "Navier-Stokes MMS, 16^2 non-orthogonal grid (metric terms, ghost geometry)"
+  },
+  "euler_mms_wavy_truncation_32": {
+    "kind": "mms",
+    "exe": "ns_mms",
+    "args": [
+      "32",
+      "--mu",
+      "0",
+      "--grid",
+      "wavy",
+      "--truncation"
+    ],
+    "rtol": 1e-09,
+    "about": "Euler truncation error on a 32^2 non-orthogonal grid (no iteration)"
+  },
+  "wedge": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/wedge.cfg",
+    "rtol": 1e-07,
+    "about": "solver: M = 2 compression ramp, 60x40, 150 iterations"
+  },
+  "naca0012_transonic": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/naca0012_transonic.cfg",
+    "rtol": 1e-07,
+    "about": "solver: NACA 0012 Euler M = 0.8, alpha 1.25, 64x32 O-grid, 200 iterations"
   },
   "cavity": {
-    "kind": "pending",
-    "reason": "needs viscous fluxes and no-slip wall BC (design doc stage 4)"
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/cavity.cfg",
+    "rtol": 1e-07,
+    "about": "solver: lid-driven cavity Re = 100, 24^2, 300 iterations"
   },
   "flat_plate": {
-    "kind": "pending",
-    "reason": "needs viscous fluxes, wall BC and SA model (design doc stages 4 and 7)"
-  },
-  "naca0012": {
-    "kind": "pending",
-    "reason": "needs a curvilinear/unstructured mesh reader, wall BC and SA model (design doc stages 1, 4, 7)"
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/flat_plate.cfg",
+    "rtol": 1e-07,
+    "about": "solver: laminar flat plate Re = 1e5, 40x32, 300 iterations"
   }
 }

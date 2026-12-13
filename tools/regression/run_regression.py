@@ -11,6 +11,11 @@ Exit code: 0 all compared cases passed, 1 a metric is outside its tolerance,
 Metrics
   mms : L1, L2, Linf errors of rho, rhou, rhov, rhoE and the iteration count
   sod : L1(rho) against the exact solution and the relative total-variation excess of rho, u, p
+  riemann : any Riemann problem (case keys left/right = [rho, u, p], fan = [x0, x1]): L1(rho) and the
+            largest jump of rho between neighbouring cells inside the rarefaction fan (an expansion
+            shock appears there when the entropy fix is off)
+  solver  : cfd2d on a case file (key "case", optional "set" overrides, fixed iteration count):
+            final residual, CL, CD, CM
 Only the Python standard library is used (runs on a bare CI image).
 """
 import argparse
@@ -21,6 +26,7 @@ import math
 import platform
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +40,13 @@ import run_sod  # noqa: E402  (exact Riemann solver and TV excess)
 
 def run_case(build, case):
     exe = Path(build) / case["exe"]
+    if case["kind"] == "solver":
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = [str(exe), str(ROOT / case["case"]), *case.get("set", []), f"output={tmp}/out"]
+            subprocess.run(cmd, capture_output=True, text=True, check=True)
+            summary = dict(line.split() for line in Path(f"{tmp}/out_summary.txt").read_text().splitlines())
+        return {"residual": float(summary["residual"]), "cl": float(summary["cl"]), "cd": float(summary["cd"]),
+                "cm": float(summary["cm"])}
     out = subprocess.run([str(exe), *case["args"]], capture_output=True, text=True, check=True).stdout
     if case["kind"] == "mms":
         metrics = {}
@@ -47,6 +60,14 @@ def run_case(build, case):
         tv = run_sod.tv_excess(rows, u_star)
         l1 = sum(abs(r["rho"] - run_sod.exact(r["x"])[0]) for r in rows) / len(rows)
         return {"rho.L1": l1, "tv_excess.rho": tv["rho"], "tv_excess.u": tv["u"], "tv_excess.p": tv["p"]}
+    if case["kind"] == "riemann":
+        rows = [{k: float(v) for k, v in r.items()} for r in csv.DictReader(io.StringIO(out))]
+        L, R = tuple(case["left"]), tuple(case["right"])
+        t_end = case.get("t_end", 0.2)
+        l1 = sum(abs(r["rho"] - run_sod.exact(r["x"], t_end, L, R)[0]) for r in rows) / len(rows)
+        fan = [r for r in rows if case["fan"][0] < r["x"] < case["fan"][1]]
+        jump = max(abs(b["rho"] - a["rho"]) for a, b in zip(fan, fan[1:]))
+        return {"rho.L1": l1, "fan_max_jump": jump}
     raise ValueError(f"unknown kind {case['kind']}")
 
 
