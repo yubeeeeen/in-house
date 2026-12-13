@@ -1,0 +1,67 @@
+// Inviscid face flux: first-order Roe scheme with Harten's entropy fix
+// (design doc §2.1 `flux`).
+//
+// First order means the face states are the two adjacent cell states as they are;
+// higher-order reconstruction belongs to the `reconstruction` module, not here.
+//
+// Conventions
+//   n : unit normal of the face, pointing from the left (L) to the right (R) state
+//   S : face area vector, S = n * dS (dS = face length in 2D)
+//   q = u nx + v ny   normal velocity,   w = -u ny + v nx   tangential velocity
+//   Every flux returned here is the flux THROUGH the face, F . n or F . S.
+#pragma once
+
+#include "core/types.hpp"
+#include "gas/ideal_gas.hpp"
+
+#include <array>
+
+namespace cfd2d::flux {
+
+// Physical (exact) Euler flux F(W) . S. S does not need to be a unit vector:
+// the flux is linear in S, so passing S = n dS gives the flux through the whole face.
+Cons physicalFlux(const Prim& W, Vec2 S, const GasModel& gas);
+
+// Roe-averaged state between L and R (weights sqrt(rho)).
+struct RoeAverage {
+    Real rho = 0.0;  // sqrt(rhoL rhoR)
+    Real u = 0.0;
+    Real v = 0.0;
+    Real H = 0.0;    // total enthalpy
+    Real a = 0.0;    // speed of sound from H: a^2 = (gamma - 1)(H - (u^2 + v^2)/2)
+};
+RoeAverage roeAverage(const Prim& L, const Prim& R, const GasModel& gas);
+
+// Harten's entropy fix. Returns a replacement for |lambda|:
+//   |lambda|                          if |lambda| >= delta
+//   (lambda^2 + delta^2) / (2 delta)  otherwise
+// It is never smaller than |lambda|, equals delta/2 at lambda = 0 and is continuous at |lambda| = delta.
+// delta <= 0 switches the fix off.
+Real hartenEntropyFix(Real lambda, Real delta);
+
+// Decomposition of the jump U_R - U_L into the four characteristic waves of the
+// Roe matrix along the unit normal n:
+//   k = 0 : acoustic,  lambda = q - a
+//   k = 1 : entropy,   lambda = q
+//   k = 2 : shear,     lambda = q
+//   k = 3 : acoustic,  lambda = q + a
+// Roe's property: sum_k alpha_k r_k = U_R - U_L and sum_k lambda_k alpha_k r_k = (F_R - F_L) . n
+struct WaveDecomposition {
+    std::array<Real, 4> lambda{};  // eigenvalues (signed)
+    std::array<Real, 4> alpha{};   // wave strengths
+    std::array<Cons, 4> r{};       // right eigenvectors (conservative variables)
+};
+WaveDecomposition roeWaves(const Prim& L, const Prim& R, Vec2 n, const GasModel& gas);
+
+struct RoeOptions {
+    // Harten threshold delta = entropyFixFactor * (|q_roe| + a_roe), applied to the two
+    // acoustic waves only (k = 0, 3), the ones that can be sonic. 0 switches the fix off.
+    Real entropyFixFactor = 0.1;
+};
+
+// Roe numerical flux through a face with area vector S:
+//   F = [ (F_L + F_R) . n  -  sum_k |lambda_k|* alpha_k r_k ] / 2 * |S|
+// where |lambda_k|* is |lambda_k| with the entropy fix applied to the acoustic waves.
+Cons roeFlux(const Prim& L, const Prim& R, Vec2 S, const GasModel& gas, const RoeOptions& options = {});
+
+} // namespace cfd2d::flux
