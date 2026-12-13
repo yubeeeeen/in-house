@@ -22,6 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install MPI
+        run: sudo apt-get update && sudo apt-get install -y libopenmpi-dev openmpi-bin
+
       - name: Configure
         run: >
           cmake -S . -B build
@@ -35,6 +38,7 @@ jobs:
       - name: Unit and regression tests
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=0  # OpenMPI keeps allocations until exit; other ASan checks stay on
         run: ctest --test-dir build --output-on-failure
 
       - name: Regression report

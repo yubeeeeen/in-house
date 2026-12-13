@@ -1,4 +1,4 @@
-# ⑧ MPI 영역 분할 병렬화 설계 (승인 대기)
+# ⑧ MPI 영역 분할 병렬화 설계 (승인됨, 구현 완료: verification/parallel/RESULTS.md)
 
 목표: METIS 분할 + ghost(halo) 셀 교환 + Isend/Irecv로 계산과 통신을 겹치기.
 명시적 기법은 1·2·4·8 프로세스에서 직렬과 **비트 단위로 같은 결과**를 내고, 내재적(LU-SGS)은 수렴 허용치 수준에서 일치한다.

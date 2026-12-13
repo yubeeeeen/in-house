@@ -35,7 +35,7 @@
 // With --truncation the exact cell averages are NOT iterated: the "error" printed is the
 // truncation error tau = R(U_exact)/V, a diagnostic that isolates the spatial operator.
 #include "flux/roe.hpp"
-#include "mms/mms_euler_generated.hpp"
+#include "mms/mms_problem.hpp"
 #include "common/scheme_options.hpp"
 #include "reconstruction/muscl.hpp"
 
@@ -55,45 +55,9 @@
 
 using namespace cfd2d;
 namespace rc = cfd2d::reconstruction;
+using namespace cfd2d::mmsproblem;
 
 namespace {
-
-const GasModel gas{1.4};
-constexpr int kGhost = 2;  // MUSCL needs two cells on each side of a face
-
-// ---- uniform N x N grid on [0,1]^2 with two ghost layers -------------------------------------
-struct Grid {
-    int n = 0;     // cells per direction
-    Real h = 0.0;  // cell size
-
-    explicit Grid(int cells) : n(cells), h(1.0 / cells) {}
-    // i, j in [-kGhost, n + kGhost - 1]
-    int index(int i, int j) const { return (j + kGhost) * (n + 2 * kGhost) + (i + kGhost); }
-    int size() const { return (n + 2 * kGhost) * (n + 2 * kGhost); }
-    Real xc(int i) const { return (i + 0.5) * h; }
-    Real yc(int j) const { return (j + 0.5) * h; }
-    Real volume() const { return h * h; }
-};
-
-// ---- cell averages by 3x3 Gauss-Legendre quadrature ----------------------------------------
-template <class Fn>
-Cons cellAverage(const Grid& g, int i, int j, Fn f) {
-    static const Real gp[3] = {-std::sqrt(0.6), 0.0, std::sqrt(0.6)};
-    static const Real gw[3] = {5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0};
-    Cons sum{};
-    for (int a = 0; a < 3; ++a)
-        for (int b = 0; b < 3; ++b) {
-            const Real x = g.xc(i) + 0.5 * g.h * gp[a];
-            const Real y = g.yc(j) + 0.5 * g.h * gp[b];
-            sum = sum + (0.25 * gw[a] * gw[b]) * f(x, y);  // weights sum to 4 on [-1,1]^2
-        }
-    return sum;
-}
-
-Cons exactConservative(Real x, Real y) { return gas.toConservative(mms::exactPrim(x, y, gas.gamma)); }
-Cons sourceTerm(Real x, Real y) { return mms::source(x, y, gas.gamma); }
-
-std::array<Real, 4> components(const Cons& c) { return {c.rho, c.rhou, c.rhov, c.rhoE}; }
 
 struct Options {
     int n = 16;
@@ -187,13 +151,6 @@ Real residualNorm(const Grid& g, const std::vector<Cons>& R) {
     return worst;
 }
 
-// local time step: dt = CFL * h / (|u| + |v| + 2a)
-Real localTimeStep(const Grid& g, const Cons& U, Real cfl) {
-    const Prim W = gas.toPrimitive(U);
-    const Real a = gas.soundSpeed(W);
-    return cfl * g.h / (std::fabs(W.u) + std::fabs(W.v) + 2.0 * a);
-}
-
 // time step per interior cell: local, or the global minimum
 void computeTimeSteps(const Grid& g, const std::vector<Cons>& U, const Options& o, std::vector<Real>& dt) {
     Real dtMin = 1e300;
@@ -208,39 +165,12 @@ void computeTimeSteps(const Grid& g, const std::vector<Cons>& U, const Options& 
             for (int i = 0; i < g.n; ++i) dt[g.index(i, j)] = dtMin;
 }
 
-// U += dU, halving dU until density and pressure stay positive; returns false if it never does
-bool positiveUpdate(Cons& U, Cons dU) {
-    for (int tries = 0; tries < 8; ++tries) {
-        const Cons trial = U + dU;
-        if (trial.rho > 0 && gas.toPrimitive(trial).p > 0) { U = trial; return true; }
-        dU = 0.5 * dU;
-    }
-    return false;
-}
-
 // ---- LU-SGS (Jameson & Yoon 1987), matrix free -------------------------------------------------
 // Implicit system  (V/dt + A) dU = -R  with the first-order approximate Jacobian
 //   A dU_i = sum_faces 1/2 [ (A_j dU_j) . S_ij - omega lambda_ij |S| dU_j ] + 1/2 omega sum lambda |S| dU_i
 // split into lower / diagonal / upper parts in the lexicographic cell order and solved by one
 // forward and one backward sweep. A_j dU_j is evaluated as F(U_j + dU_j) - F(U_j).
 // Ghost cells are fixed (Dirichlet), so they contribute to the diagonal only.
-struct Neighbour { int di, dj; Vec2 n; };
-const Neighbour kNeighbours[4] = {{-1, 0, {-1, 0}}, {1, 0, {1, 0}}, {0, -1, {0, -1}}, {0, 1, {0, 1}}};
-
-// spectral radius |q| + a of the face between cells c and nb (arithmetic average of primitives)
-Real faceSpectralRadius(const Cons& Uc, const Cons& Unb, Vec2 n) {
-    const Prim a = gas.toPrimitive(Uc), b = gas.toPrimitive(Unb);
-    const Prim m{0.5 * (a.rho + b.rho), 0.5 * (a.u + b.u), 0.5 * (a.v + b.v), 0.5 * (a.p + b.p)};
-    return std::fabs(m.u * n.x + m.v * n.y) + gas.soundSpeed(m);
-}
-
-// off-diagonal contribution of neighbour nb to the row of cell c
-Cons offDiagonal(const Cons& Unb, const Cons& dUnb, Real lambda, Vec2 n, Real h, Real omega) {
-    const Vec2 S = h * n;  // area vector from c towards nb
-    const Cons dF = flux::physicalFlux(gas.toPrimitive(Unb + dUnb), S, gas) - flux::physicalFlux(gas.toPrimitive(Unb), S, gas);
-    return 0.5 * (dF - (omega * lambda * h) * dUnb);
-}
-
 // returns the number of cells whose update had to be skipped (non-positive)
 int lusgsUpdate(const Grid& g, std::vector<Cons>& U, const std::vector<Cons>& R, const std::vector<Real>& dt,
                 Real omega, std::vector<Cons>& dU, std::vector<Real>& diag, std::vector<std::array<Real, 4>>& lambda) {

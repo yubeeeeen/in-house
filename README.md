@@ -106,6 +106,18 @@ export PKG_CONFIG_PATH=$HOME/opt/petsc-3.22.2/arch-opt/lib/pkgconfig
 cmake -S . -B build-petsc -DCMAKE_BUILD_TYPE=Release -DCFD2D_WITH_PETSC=ON && cmake --build build-petsc -j
 ```
 
+## MPI 병렬 (`verification/parallel/`)
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCFD2D_METIS_DIR=$HOME/opt/petsc-3.22.2/arch-opt   # METIS 없으면 블록 분할만
+cmake --build build -j
+mpiexec -n 4 build/mms_mpi 128 --scheme muscl --limiter vanalbada --partition metis   # mms_euler와 같은 옵션 + --partition, --timing, --no-overlap
+ctest --test-dir build -R parallel                                                   # 1·2·4·8 랭크에서 직렬과 일치 확인
+python3 tools/parallel/scaling.py --partition block                                  # strong/weak scaling (조용한 시간에)
+```
+
+설계 `docs/mpi_design.md`, 결과 `verification/parallel/RESULTS.md`. METIS는 PETSc를 `--download-metis --with-cmake-exec=...`로 다시 configure해서 얻었다.
+
 ## 테스트 목록 (`tests/test_roe.cpp`)
 
 | 대상 | 확인 내용 |
