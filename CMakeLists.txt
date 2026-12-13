@@ -23,8 +23,8 @@ target_compile_options(cfd2d_reconstruction PRIVATE -Wall -Wextra -Wpedantic)
 # ---- tests ----
 if(CFD2D_BUILD_TESTS)
   enable_testing()
-  add_executable(cfd2d_tests tests/test_main.cpp tests/test_gas.cpp tests/test_roe.cpp tests/test_muscl.cpp)
-  target_include_directories(cfd2d_tests PRIVATE third_party)
+  add_executable(cfd2d_tests tests/test_main.cpp tests/test_gas.cpp tests/test_roe.cpp tests/test_muscl.cpp tests/test_diagnostics.cpp)
+  target_include_directories(cfd2d_tests PRIVATE third_party verification)
   target_link_libraries(cfd2d_tests PRIVATE cfd2d_flux cfd2d_reconstruction)
   target_compile_options(cfd2d_tests PRIVATE -Wall -Wextra)
   add_test(NAME unit COMMAND cfd2d_tests)
@@ -35,6 +35,17 @@ add_executable(mms_euler verification/mms/mms_euler.cpp)
 target_include_directories(mms_euler PRIVATE verification)
 target_link_libraries(mms_euler PRIVATE cfd2d_flux cfd2d_reconstruction)
 target_compile_options(mms_euler PRIVATE -Wall -Wextra)
+
+# optional: Newton-Krylov (--integrator newton) through PETSc.
+# configure with  -DCFD2D_WITH_PETSC=ON  and PKG_CONFIG_PATH=$PETSC_DIR/$PETSC_ARCH/lib/pkgconfig
+option(CFD2D_WITH_PETSC "Build the PETSc Newton-Krylov integrator in mms_euler" OFF)
+if(CFD2D_WITH_PETSC)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(PETSC REQUIRED IMPORTED_TARGET PETSc)
+  find_package(MPI REQUIRED COMPONENTS CXX)
+  target_link_libraries(mms_euler PRIVATE PkgConfig::PETSC MPI::MPI_CXX)
+  target_compile_definitions(mms_euler PRIVATE CFD2D_WITH_PETSC)
+endif()
 
 # ---- verification: 1D Sod shock tube (tools/sod/run_sod.py) ----
 add_executable(sod1d verification/sod/sod1d.cpp)

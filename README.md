@@ -78,6 +78,34 @@ python3 tools/mms/run_order_study.py --truncation                             # 
 - 오차: 셀 값 − 정해 셀 평균, L1·L2는 셀 평균, L∞는 최대. 관측 차수 p = ln(e_2h/e_h)/ln 2.
 - 이론 차수와 0.2 넘게 차이 나면 ⚠ 표시와 함께 의심 원인 목록을 출력하고 종료 코드 1을 돌려준다.
 
+## 정상해 수렴 가속 비교
+
+MMS 케이스(MUSCL, 리미터 없음, 균일 초기장, 잔차 1e−10까지)에서 의사시간 기법을 단계별로 비교한다.
+
+```bash
+tools/convergence/run_study.sh 128 build-petsc   # 결과: verification/convergence/summary_N128.md, convergence_N128.png
+```
+
+| `mms_euler` 옵션 | 기법 |
+|---|---|
+| `--integrator rk4 --dt global` | 명시적 4단 RK, 전역 Δt (기준선) |
+| `--integrator rk4 --dt local` | 1) 국소 시간 간격 |
+| `--integrator lusgs --cfl 1000` | 2) LU-SGS (행렬 없는 Jameson–Yoon 근사 Jacobian, 1차) |
+| `--integrator newton --cfl 10` | 3) Newton–Krylov: PETSc TSPSEUDO, 전체 잔차의 채색 유한차분 Jacobian, GMRES + ILU(1) |
+
+Newton–Krylov는 PETSc가 필요하다(기본 빌드에는 포함되지 않음). PETSc 옵션은 `PETSC_OPTIONS` 환경변수로 덮어쓸 수 있다.
+
+```bash
+# PETSc (홈 디렉터리 설치, 시스템 변경 없음)
+cd ~/opt && curl -LO https://web.cels.anl.gov/projects/petsc/download/release-snapshots/petsc-3.22.2.tar.gz
+tar xzf petsc-3.22.2.tar.gz && cd petsc-3.22.2
+./configure PETSC_ARCH=arch-opt --with-cc=mpicc --with-cxx=mpicxx --with-fc=0 --download-f2cblaslapack --with-debugging=0
+make PETSC_DIR=$PWD PETSC_ARCH=arch-opt all
+# cfd2d
+export PKG_CONFIG_PATH=$HOME/opt/petsc-3.22.2/arch-opt/lib/pkgconfig
+cmake -S . -B build-petsc -DCMAKE_BUILD_TYPE=Release -DCFD2D_WITH_PETSC=ON && cmake --build build-petsc -j
+```
+
 ## 테스트 목록 (`tests/test_roe.cpp`)
 
 | 대상 | 확인 내용 |
