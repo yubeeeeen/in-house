@@ -10,6 +10,7 @@
 | core (일부) | `src/core/types.hpp` | `Real`, `Vec2` |
 | gas (일부) | `src/gas/ideal_gas.hpp` | `Prim`, `Cons`, 음속·총엔탈피·보존변수 변환 |
 | **flux** | `src/flux/roe.hpp`, `roe.cpp` | 1차 Roe 플럭스 + Harten 엔트로피 보정 |
+| **reconstruction** | `src/reconstruction/muscl.hpp`, `muscl.cpp` | MUSCL 재구성, 리미터 3종, 원시/특성 변수 |
 
 ### flux 모듈 함수
 
@@ -22,6 +23,21 @@
 | `roeFlux(L, R, S, gas, opt)` | ½[(F_L+F_R)·n − Σ\|λ\|*αr]·\|S\|, 엔트로피 보정은 음향파(q∓a)에만 |
 
 규약: `S`는 면적 벡터(n·ΔS), n은 L → R 방향. 엔트로피 보정 임계값은 δ = ε(\|q̂\|+â), ε 기본값 0.1 (`RoeOptions::entropyFixFactor`, 0이면 끔).
+
+### reconstruction 모듈 (`src/reconstruction/muscl.hpp`, `muscl.cpp`)
+
+격자선 방향 4셀 stencil `LL, L | R, RR`로 면 좌·우 상태를 만드는 MUSCL(κ = 0). 격자 저장 방식과 무관하다.
+
+| 함수 | 하는 일 |
+|---|---|
+| `minmodSlope`, `vanAlbadaSlope`, `venkatakrishnanSlope`, `unlimitedSlope` | (후방 차분, 전방 차분) → 제한된 기울기 |
+| `limitedSlope(dm, dp, h, opt)` | `opt.limiter`에 따라 위 함수 선택 |
+| `toCharacteristic`, `fromCharacteristic` | 법선 n 방향 특성 변수 ↔ 원시 변수 차분 (셀 상태에서 고정) |
+| `cellSlope(Wm, W, Wp, n, h, gas, opt)` | 셀 하나의 제한된 기울기 (원시 또는 특성 변수에서 제한) |
+| `musclFaceStates(LL, L, R, RR, n, h, gas, opt)` | 면 좌·우 상태. 밀도·압력이 음수가 되면 그쪽만 1차로 |
+
+옵션 `MusclOptions`: `limiter` = `None`(정확도 시험용) / `Minmod` / `VanAlbada`(기본) / `Venkatakrishnan`, `variables` = `Primitive`(기본) / `Characteristic`, `venkatK`(ε² = (K h)³).
+van Albada는 TVD 형태(극값에서 기울기 0)로 구현했다.
 
 ## 빌드와 테스트
 
@@ -49,13 +65,16 @@ echo 'export PATH=$HOME/opt/cmake-3.30.5-linux-x86_64/bin:$PATH' >> ~/.bashrc
 ```bash
 python3 tools/mms/derive_mms.py                 # sympy로 소스항 유도 → verification/mms/mms_euler_generated.hpp
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-python3 tools/mms/run_order_study.py --out verification/mms/results.md        # 이산화 오차 (정상해까지 반복)
+python3 tools/mms/run_order_study.py --order 1 -- --scheme first                     # 1차 Roe
+python3 tools/mms/run_order_study.py --order 2 -- --scheme muscl --limiter vanalbada --vars primitive
+python3 tools/sod/run_sod.py --plot verification/sod/sod.png                       # Sod 진동 검사
 python3 tools/mms/run_order_study.py --truncation                             # 절단오차 R(Ū)/V (반복 없음)
 ```
 
+- `--` 뒤의 인자는 `mms_euler`에 그대로 전달된다(`--scheme`, `--limiter`, `--vars`, `--venkat-k`, `--tol`, `--max-iter`). 결과는 `verification/mms/results_*.md`, `verification/sod/results.md`.
 - 정해: Roy et al.(2004) 형태의 sin/cos 조합, 아음속(최대 M ≈ 0.67), [0,1]², 무차원(ρ∞ = 1, a∞ = 1, p∞ = 1/γ).
-- `verification/mms/mms_euler.cpp`는 검증 전용 하네스다(균일 직교 격자, 1차 FV 잔차, 국소 Δt 명시적 반복). 설계 문서 1–2단계의 mesh/residual/time 모듈이 생기면 그것으로 교체한다.
-- 경계: ghost 셀 1층에 정해 셀 평균. 소스항과 정해 셀 평균은 3×3 Gauss 적분.
+- `verification/mms/mms_euler.cpp`, `verification/sod/sod1d.cpp`는 검증 전용 하네스다(균일 직교 격자 / 1D 선, ghost 2층, 의사시간 4단 RK / SSP-RK3). 설계 문서 1–2단계의 mesh/residual/time 모듈이 생기면 그것으로 교체한다.
+- 경계: ghost 셀 2층에 정해 셀 평균(MMS), 0-기울기 외삽(Sod). 소스항과 정해 셀 평균은 3×3 Gauss 적분.
 - 오차: 셀 값 − 정해 셀 평균, L1·L2는 셀 평균, L∞는 최대. 관측 차수 p = ln(e_2h/e_h)/ln 2.
 - 이론 차수와 0.2 넘게 차이 나면 ⚠ 표시와 함께 의심 원인 목록을 출력하고 종료 코드 1을 돌려준다.
 
