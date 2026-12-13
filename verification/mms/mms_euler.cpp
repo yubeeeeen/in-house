@@ -36,6 +36,7 @@
 // truncation error tau = R(U_exact)/V, a diagnostic that isolates the spatial operator.
 #include "flux/roe.hpp"
 #include "mms/mms_euler_generated.hpp"
+#include "common/scheme_options.hpp"
 #include "reconstruction/muscl.hpp"
 
 #include <algorithm>
@@ -494,25 +495,13 @@ Options parse(int argc, char** argv) {
     for (int a = 2; a < argc; ++a) {
         const std::string s = argv[a];
         const bool hasValue = a + 1 < argc;
-        if (s == "--scheme" && hasValue) {
-            const std::string v = argv[++a];
-            if (v == "first") o.muscl = false;
-            else if (v == "muscl") o.muscl = true;
-            else usage(argv[0]);
-        } else if (s == "--limiter" && hasValue) {
-            const std::string v = argv[++a];
-            if (v == "none") o.recon.limiter = rc::Limiter::None;
-            else if (v == "minmod") o.recon.limiter = rc::Limiter::Minmod;
-            else if (v == "vanalbada") o.recon.limiter = rc::Limiter::VanAlbada;
-            else if (v == "venkat") o.recon.limiter = rc::Limiter::Venkatakrishnan;
-            else usage(argv[0]);
-        } else if (s == "--vars" && hasValue) {
-            const std::string v = argv[++a];
-            if (v == "primitive") o.recon.variables = rc::Variables::Primitive;
-            else if (v == "characteristic") o.recon.variables = rc::Variables::Characteristic;
-            else usage(argv[0]);
-        } else if (s == "--venkat-k" && hasValue) o.recon.venkatK = std::atof(argv[++a]);
-        else if (s == "--tol" && hasValue) o.tol = std::atof(argv[++a]);
+        bool bad = false;
+        verification::SchemeOptions scheme{o.muscl, o.recon};
+        if (verification::parseSchemeOption(argc, argv, a, scheme, bad)) {
+            if (bad) usage(argv[0]);
+            o.muscl = scheme.muscl;
+            o.recon = scheme.recon;
+        } else if (s == "--tol" && hasValue) o.tol = std::atof(argv[++a]);
         else if (s == "--max-iter" && hasValue) o.maxIter = std::atol(argv[++a]);
         else if (s == "--cfl" && hasValue) o.cfl = std::atof(argv[++a]);
         else if (s == "--truncation") o.truncationOnly = true;

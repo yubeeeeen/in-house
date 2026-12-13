@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.19)  # string(JSON) for the regression case list
 project(cfd2d LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -49,6 +49,22 @@ if(CFD2D_BUILD_TESTS)
   target_link_libraries(cfd2d_tests PRIVATE cfd2d_flux cfd2d_reconstruction)
   target_compile_options(cfd2d_tests PRIVATE -Wall -Wextra)
   add_test(NAME unit COMMAND cfd2d_tests)
+
+  # benchmark regression: one ctest per case in tests/regression/cases.json
+  # (pending cases exit with 77 and are reported as skipped)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  file(READ ${CMAKE_SOURCE_DIR}/tests/regression/cases.json CFD2D_CASES_JSON)
+  string(JSON CFD2D_NCASES LENGTH "${CFD2D_CASES_JSON}")
+  math(EXPR CFD2D_LAST "${CFD2D_NCASES} - 1")
+  foreach(i RANGE ${CFD2D_LAST})
+    string(JSON name MEMBER "${CFD2D_CASES_JSON}" ${i})
+    if(NOT name MATCHES "^_")
+      add_test(NAME regression.${name}
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/regression/run_regression.py
+                       --build-dir ${CMAKE_BINARY_DIR} --case ${name})
+      set_tests_properties(regression.${name} PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+  endforeach()
 endif()
 
 # ---- verification: MMS order-of-accuracy study (tools/mms/run_order_study.py) ----
@@ -70,5 +86,6 @@ endif()
 
 # ---- verification: 1D Sod shock tube (tools/sod/run_sod.py) ----
 add_executable(sod1d verification/sod/sod1d.cpp)
+target_include_directories(sod1d PRIVATE verification)
 target_link_libraries(sod1d PRIVATE cfd2d_flux cfd2d_reconstruction)
 target_compile_options(sod1d PRIVATE -Wall -Wextra)

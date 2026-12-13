@@ -1,0 +1,61 @@
+{
+  "_comment": "Benchmark regression cases. 'args' go to the executable; 'kind' selects how metrics are parsed. Pending cases need modules that do not exist yet and are reported as skipped.",
+  "mms_first_32": {
+    "kind": "mms", "exe": "mms_euler",
+    "args": ["32", "--scheme", "first"],
+    "rtol": 1e-9, "iterations_rtol": 0.02,
+    "about": "first-order Roe, MMS steady state (RK4, local dt)"
+  },
+  "mms_muscl_none_32": {
+    "kind": "mms", "exe": "mms_euler",
+    "args": ["32", "--scheme", "muscl", "--limiter", "none"],
+    "rtol": 1e-9, "iterations_rtol": 0.02,
+    "about": "unlimited MUSCL, second order"
+  },
+  "mms_muscl_vanalbada_char_32": {
+    "kind": "mms", "exe": "mms_euler",
+    "args": ["32", "--scheme", "muscl", "--limiter", "vanalbada", "--vars", "characteristic", "--tol", "1e-11", "--max-iter", "3000"],
+    "rtol": 1e-8, "iterations_rtol": 0.02,
+    "about": "limited MUSCL in characteristic variables (limiter chattering path; fixed iteration cap)"
+  },
+  "mms_lusgs_32": {
+    "kind": "mms", "exe": "mms_euler",
+    "args": ["32", "--scheme", "muscl", "--limiter", "none", "--init", "uniform", "--tol", "1e-10", "--integrator", "lusgs", "--cfl", "1000"],
+    "rtol": 1e-8, "iterations_rtol": 0.02,
+    "about": "LU-SGS convergence: iteration count and solution"
+  },
+  "mms_truncation_32": {
+    "kind": "mms", "exe": "mms_euler",
+    "args": ["32", "--scheme", "first", "--truncation"],
+    "rtol": 1e-9, "iterations_rtol": 0.0,
+    "about": "truncation error R(U_exact)/V"
+  },
+  "sod_first": {
+    "kind": "sod", "exe": "sod1d", "args": ["200", "--scheme", "first"],
+    "rtol": 1e-9, "about": "Sod, first-order Roe"
+  },
+  "sod_minmod_primitive": {
+    "kind": "sod", "exe": "sod1d", "args": ["200", "--scheme", "muscl", "--limiter", "minmod", "--vars", "primitive"],
+    "rtol": 1e-9, "about": "Sod, MUSCL minmod"
+  },
+  "sod_vanalbada_characteristic": {
+    "kind": "sod", "exe": "sod1d", "args": ["200", "--scheme", "muscl", "--limiter", "vanalbada", "--vars", "characteristic"],
+    "rtol": 1e-9, "about": "Sod, MUSCL van Albada, characteristic variables"
+  },
+  "sod_venkat_k05": {
+    "kind": "sod", "exe": "sod1d", "args": ["200", "--scheme", "muscl", "--limiter", "venkat", "--venkat-k", "0.5"],
+    "rtol": 1e-9, "about": "Sod, MUSCL Venkatakrishnan K = 0.5"
+  },
+  "cavity": {
+    "kind": "pending",
+    "reason": "needs viscous fluxes and no-slip wall BC (design doc stage 4)"
+  },
+  "flat_plate": {
+    "kind": "pending",
+    "reason": "needs viscous fluxes, wall BC and SA model (design doc stages 4 and 7)"
+  },
+  "naca0012": {
+    "kind": "pending",
+    "reason": "needs a curvilinear/unstructured mesh reader, wall BC and SA model (design doc stages 1, 4, 7)"
+  }
+}
