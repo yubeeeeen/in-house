@@ -53,6 +53,14 @@ struct GasModel {
     Cons toConservative(const Prim& W) const {
         return {W.rho, W.rho * W.u, W.rho * W.v, W.rho * totalEnergy(W)};
     }
+
+    // p = (gamma - 1) (rho E - (rho u)^2 + (rho v)^2) / (2 rho))
+    Prim toPrimitive(const Cons& U) const {
+        const Real u = U.rhou / U.rho;
+        const Real v = U.rhov / U.rho;
+        const Real p = (gamma - 1.0) * (U.rhoE - 0.5 * U.rho * (u * u + v * v));
+        return {U.rho, u, v, p};
+    }
 };
 
 } // namespace cfd2d

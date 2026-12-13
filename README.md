@@ -44,6 +44,21 @@ tar xzf cmake-3.30.5-linux-x86_64.tar.gz
 echo 'export PATH=$HOME/opt/cmake-3.30.5-linux-x86_64/bin:$PATH' >> ~/.bashrc
 ```
 
+## 정확도 차수 검증 (MMS)
+
+```bash
+python3 tools/mms/derive_mms.py                 # sympy로 소스항 유도 → verification/mms/mms_euler_generated.hpp
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+python3 tools/mms/run_order_study.py --out verification/mms/results.md        # 이산화 오차 (정상해까지 반복)
+python3 tools/mms/run_order_study.py --truncation                             # 절단오차 R(Ū)/V (반복 없음)
+```
+
+- 정해: Roy et al.(2004) 형태의 sin/cos 조합, 아음속(최대 M ≈ 0.67), [0,1]², 무차원(ρ∞ = 1, a∞ = 1, p∞ = 1/γ).
+- `verification/mms/mms_euler.cpp`는 검증 전용 하네스다(균일 직교 격자, 1차 FV 잔차, 국소 Δt 명시적 반복). 설계 문서 1–2단계의 mesh/residual/time 모듈이 생기면 그것으로 교체한다.
+- 경계: ghost 셀 1층에 정해 셀 평균. 소스항과 정해 셀 평균은 3×3 Gauss 적분.
+- 오차: 셀 값 − 정해 셀 평균, L1·L2는 셀 평균, L∞는 최대. 관측 차수 p = ln(e_2h/e_h)/ln 2.
+- 이론 차수와 0.2 넘게 차이 나면 ⚠ 표시와 함께 의심 원인 목록을 출력하고 종료 코드 1을 돌려준다.
+
 ## 테스트 목록 (`tests/test_roe.cpp`)
 
 | 대상 | 확인 내용 |
