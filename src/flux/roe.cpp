@@ -41,8 +41,11 @@ Real hartenEntropyFix(Real lambda, Real delta) {
     return (lambda * lambda + delta * delta) / (2.0 * delta);
 }
 
-WaveDecomposition roeWaves(const Prim& L, const Prim& R, Vec2 n, const GasModel& gas) {
-    const RoeAverage m = roeAverage(L, R, gas);
+namespace {
+
+// Wave decomposition for a Roe average that the caller has already computed
+// (roeFlux needs the average twice: for the waves and for the entropy-fix threshold).
+WaveDecomposition wavesFromAverage(const Prim& L, const Prim& R, Vec2 n, const RoeAverage& m) {
     const Real a = m.a;
     const Real q = m.u * n.x + m.v * n.y;    // normal velocity
     const Real w = -m.u * n.y + m.v * n.x;   // tangential velocity
@@ -73,6 +76,12 @@ WaveDecomposition roeWaves(const Prim& L, const Prim& R, Vec2 n, const GasModel&
     return wd;
 }
 
+} // namespace
+
+WaveDecomposition roeWaves(const Prim& L, const Prim& R, Vec2 n, const GasModel& gas) {
+    return wavesFromAverage(L, R, n, roeAverage(L, R, gas));
+}
+
 Cons roeFlux(const Prim& L, const Prim& R, Vec2 S, const GasModel& gas, const RoeOptions& options) {
     const Real dS = norm(S);
     if (dS == 0.0) return Cons{};
@@ -83,8 +92,8 @@ Cons roeFlux(const Prim& L, const Prim& R, Vec2 S, const GasModel& gas, const Ro
     const Cons FR = physicalFlux(R, n, gas);
 
     // upwind dissipation: sum over waves of |lambda| alpha r
-    const WaveDecomposition wd = roeWaves(L, R, n, gas);
-    const RoeAverage m = roeAverage(L, R, gas);
+    const RoeAverage m = roeAverage(L, R, gas);  // computed once, used by waves and entropy fix
+    const WaveDecomposition wd = wavesFromAverage(L, R, n, m);
     const Real delta = options.entropyFixFactor * (std::fabs(m.u * n.x + m.v * n.y) + m.a);
 
     Cons dissipation{};

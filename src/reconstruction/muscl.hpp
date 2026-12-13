@@ -68,8 +68,12 @@ struct FaceStates {
     Prim right;
 };
 
-// Face states for the face between L and R. If a reconstructed density or pressure is not
-// positive, that side falls back to its first-order (cell) value.
+// Face states from slopes that were already computed with cellSlope (sL for cell L, sR for
+// cell R, both along n). Lets a solver compute each cell's slope once instead of once per face.
+// If a reconstructed density or pressure is not positive, that side falls back to its cell value.
+FaceStates faceStatesFromSlopes(const Prim& L, const Vec4& sL, const Prim& R, const Vec4& sR);
+
+// Face states for the face between L and R (computes both slopes, then faceStatesFromSlopes).
 FaceStates musclFaceStates(const Prim& LL, const Prim& L, const Prim& R, const Prim& RR, Vec2 n, Real h,
                            const GasModel& gas, const MusclOptions& options);
 

@@ -112,7 +112,10 @@ FaceStates musclFaceStates(const Prim& LL, const Prim& L, const Prim& R, const P
                            const GasModel& gas, const MusclOptions& options) {
     const Vec4 sL = cellSlope(LL, L, R, n, h, gas, options);
     const Vec4 sR = cellSlope(L, R, RR, n, h, gas, options);
+    return faceStatesFromSlopes(L, sL, R, sR);
+}
 
+FaceStates faceStatesFromSlopes(const Prim& L, const Vec4& sL, const Prim& R, const Vec4& sR) {
     Vec4 left = toVec(L), right = toVec(R);
     for (int k = 0; k < 4; ++k) {
         left[k] += 0.5 * sL[k];

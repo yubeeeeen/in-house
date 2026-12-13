@@ -23,6 +23,7 @@
 //   --dt local|global  : local time step per cell, or the global minimum for all cells
 //   --init exact|uniform : start from the exact cell averages or from a uniform state
 //   --history FILE     : write iteration, residual, wall time and residual evaluations per iteration
+//   --dump FILE        : write the final interior state with 17 significant digits
 //
 // usage:
 //   mms_euler N [--scheme first|muscl] [--limiter none|minmod|vanalbada|venkat]
@@ -107,27 +108,53 @@ struct Options {
     Real omega = 1.0;          // LU-SGS relaxation of the spectral radius
     bool uniformStart = false; // false: start from the exact cell averages
     std::string history;       // convergence history CSV (empty: none)
+    std::string dump;          // final interior state, full precision (empty: none)
 };
 
-// face flux between cells (stencil LL, L | R, RR) with area vector S
-Cons faceFlux(const Grid& g, const std::vector<Cons>& U, int LL, int L, int R, int RR, Vec2 S, const Options& o) {
-    const Prim WL = gas.toPrimitive(U[L]), WR = gas.toPrimitive(U[R]);
-    if (!o.muscl) return flux::roeFlux(WL, WR, S, gas);
-    const Vec2 n = (1.0 / norm(S)) * S;
-    const rc::FaceStates f =
-        rc::musclFaceStates(gas.toPrimitive(U[LL]), WL, WR, gas.toPrimitive(U[RR]), n, g.h, gas, o.recon);
-    return flux::roeFlux(f.left, f.right, S, gas);
-}
-
 // ---- residual R = sum of outgoing face fluxes - V * S_avg (interior cells only) -------------
+// Work arrays are kept between calls (no allocation per residual evaluation):
+//   W        primitive state of every cell, converted once per evaluation
+//   sx, sy   MUSCL slope of every cell along x and y, computed once per evaluation
+// so each face only combines stored values (previously every face converted its 4 stencil
+// cells and recomputed both cells' slopes).
+struct ResidualWork {
+    std::vector<Prim> W;
+    std::vector<rc::Vec4> sx, sy;
+};
+
 void computeResidual(const Grid& g, const std::vector<Cons>& U, const std::vector<Cons>& Savg,
                      std::vector<Cons>& R, const Options& o) {
+    static ResidualWork work;  // single-threaded harness
+    auto& W = work.W;
+    W.resize(g.size());
+    for (int c = 0; c < g.size(); ++c) W[c] = gas.toPrimitive(U[c]);
+
+    if (o.muscl) {  // slopes of all cells that touch an interior face (incl. first ghost layer)
+        work.sx.resize(g.size());
+        work.sy.resize(g.size());
+        for (int j = 0; j < g.n; ++j)
+            for (int i = -1; i <= g.n; ++i) {
+                const int c = g.index(i, j);
+                work.sx[c] = rc::cellSlope(W[g.index(i - 1, j)], W[c], W[g.index(i + 1, j)], {1.0, 0.0}, g.h, gas, o.recon);
+            }
+        for (int j = -1; j <= g.n; ++j)
+            for (int i = 0; i < g.n; ++i) {
+                const int c = g.index(i, j);
+                work.sy[c] = rc::cellSlope(W[g.index(i, j - 1)], W[c], W[g.index(i, j + 1)], {0.0, 1.0}, g.h, gas, o.recon);
+            }
+    }
+    auto faceFlux = [&](int L, int Rc, const std::vector<rc::Vec4>& slope, Vec2 S) {
+        if (!o.muscl) return flux::roeFlux(W[L], W[Rc], S, gas);
+        const rc::FaceStates f = rc::faceStatesFromSlopes(W[L], slope[L], W[Rc], slope[Rc]);
+        return flux::roeFlux(f.left, f.right, S, gas);
+    };
+
     std::fill(R.begin(), R.end(), Cons{});
     // x-faces: between (i-1, j) and (i, j), normal +x
     for (int j = 0; j < g.n; ++j)
         for (int i = 0; i <= g.n; ++i) {
             const int L = g.index(i - 1, j), Rc = g.index(i, j);
-            const Cons F = faceFlux(g, U, g.index(i - 2, j), L, Rc, g.index(i + 1, j), {g.h, 0.0}, o);
+            const Cons F = faceFlux(L, Rc, work.sx, {g.h, 0.0});
             R[L] = R[L] + F;
             R[Rc] = R[Rc] - F;
         }
@@ -135,7 +162,7 @@ void computeResidual(const Grid& g, const std::vector<Cons>& U, const std::vecto
     for (int j = 0; j <= g.n; ++j)
         for (int i = 0; i < g.n; ++i) {
             const int L = g.index(i, j - 1), Rc = g.index(i, j);
-            const Cons F = faceFlux(g, U, g.index(i, j - 2), L, Rc, g.index(i, j + 1), {0.0, g.h}, o);
+            const Cons F = faceFlux(L, Rc, work.sy, {0.0, g.h});
             R[L] = R[L] + F;
             R[Rc] = R[Rc] - F;
         }
@@ -514,6 +541,7 @@ Options parse(int argc, char** argv) {
             else usage(argv[0]);
         } else if (s == "--lusgs-omega" && hasValue) o.omega = std::atof(argv[++a]);
         else if (s == "--history" && hasValue) o.history = argv[++a];
+        else if (s == "--dump" && hasValue) o.dump = argv[++a];
         else usage(argv[0]);
     }
     return o;
@@ -601,6 +629,15 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "warning: N=%d not converged, residual %.3e after %ld iterations\n", g.n, res,
                          opt.maxIter);
         for (int c = 0; c < g.size(); ++c) error[c] = U[c] - Uexact[c];
+        if (!opt.dump.empty()) {  // for bit-level comparisons between code versions
+            std::FILE* f = std::fopen(opt.dump.c_str(), "w");
+            for (int j = 0; j < g.n; ++j)
+                for (int i = 0; i < g.n; ++i) {
+                    const Cons& u = U[g.index(i, j)];
+                    std::fprintf(f, "%.17e %.17e %.17e %.17e\n", u.rho, u.rhou, u.rhov, u.rhoE);
+                }
+            std::fclose(f);
+        }
     }
 
     // error norms over interior cells (uniform cells, so plain means)

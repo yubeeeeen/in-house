@@ -11,6 +11,27 @@ endif()
 
 option(CFD2D_BUILD_TESTS "Build unit tests" ON)
 
+# Link-time optimization lets the face loops inline roeFlux / reconstruction across
+# translation units. It does not change floating-point results (bitwise identical).
+option(CFD2D_LTO "Enable link-time optimization when supported" ON)
+if(CFD2D_LTO)
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT CFD2D_IPO_OK OUTPUT CFD2D_IPO_MSG)
+  if(CFD2D_IPO_OK)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+  else()
+    message(STATUS "LTO not supported: ${CFD2D_IPO_MSG}")
+  endif()
+endif()
+
+# -march=native: measured about as fast as the portable LTO build (see verification/performance),
+# and it enables FMA contraction, so results differ from
+# a portable build at the 1e-15 level, and the binary may not run on other CPUs.
+option(CFD2D_NATIVE "Compile with -march=native" OFF)
+if(CFD2D_NATIVE)
+  add_compile_options(-march=native)
+endif()
+
 # ---- library: one target per module as modules are added ----
 add_library(cfd2d_flux src/flux/roe.cpp)
 target_include_directories(cfd2d_flux PUBLIC src)
