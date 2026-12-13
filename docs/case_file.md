@@ -17,23 +17,26 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | `grid` | (필수) | `plot3d FILE` (2D Plot3D ASCII, 단일 블록, 반시계 방향 셀) 또는 `cartesian NI NJ X0 X1 Y0 Y1 [RX RY]` (RX, RY: 마지막/첫 간격 비) |
+| `periodic_i` | off | i 방향 병진 주기 경계 (주기 채널). 첫·마지막 i 격자선이 평행 이동 관계여야 함. O-격자는 자동 인식 |
 | `mach`, `alpha` | 0, 0 | 자유류 마하수, 받음각 [deg] |
 | `ref_velocity` | `mach` | Re, Cp, Cf, 힘 계수의 기준 속도 (cavity는 뚜껑 속도) |
 | `reynolds` | 0 | 0이면 Euler, 양수면 층류 Navier–Stokes |
 | `prandtl` | 0.72 | |
 | `sutherland`, `sutherland_s` | off, 110.4/288.15 | Sutherland 점성 법칙, S/T_ref |
 | `gamma` | 1.4 | |
-| `bc` | | `SIDE TYPE [BEGIN END] [u=.. v=.. T=..]` — 여러 줄. SIDE: `imin imax jmin jmax`, BEGIN/END: 면 번호 범위 [BEGIN, END) |
+| `bc` | | `SIDE TYPE [BEGIN END] [u=.. v=.. T=.. omega=.. cx=.. cy=..]` — 여러 줄. SIDE: `imin imax jmin jmax`, BEGIN/END: 면 번호 범위 [BEGIN, END) |
 | `farfield_vortex` | off | 원방 경계에 점와류 보정(양력 물체). 중심은 `moment_x`, `moment_y` |
 | `scheme` | muscl | `muscl` / `first` |
 | `limiter` | vanalbada | `none` / `minmod` / `vanalbada` / `venkat` |
 | `variables`, `venkat_k` | primitive, 5 | 제한 변수(primitive/characteristic), Venkatakrishnan K |
 | `entropy_fix` | 0.1 | Harten 엔트로피 보정 계수 (0이면 끔) |
+| `low_mach_fix` | off | Rieper 저마하 보정 (LMRoe). M ≲ 0.2 정상 유동의 정확도를 마하수와 무관하게 함. LU-SGS는 `cfl = 5` 정도로 (50에서 발산) |
+| `body_force` | 0 0 | 단위 부피당 균일 체적력 FX FY (평균 압력 구배 −dp/dx 역할, 에너지에 f·u 일) |
 | `integrator` | lusgs | `lusgs` / `rk4` |
 | `cfl`, `cfl_start`, `cfl_ramp` | 50 (rk4: 1.0), min(cfl,1), 100 | CFL을 `cfl_start`에서 `cfl_ramp` 반복 동안 선형으로 올림 |
 | `omega` | 1.0 | LU-SGS 분광 반경 이완 계수 |
 | `first_order_iter` | 0 | 처음 이 횟수만큼 1차로 계산한 뒤 MUSCL |
-| `max_iter`, `tol`, `abs_tol` | 1000, 1e-8, 0 | 밀도 잔차 RMS가 처음 값의 `tol`배 이하이거나 `abs_tol` 이하가 되면 종료 |
+| `max_iter`, `tol`, `abs_tol` | 1000, 1e-8, 0 | 밀도 잔차 RMS가 지금까지의 최댓값의 `tol`배 이하이거나 `abs_tol` 이하가 되면 종료 (정지 유체에서 시작하면 첫 잔차가 0 또는 반올림 수준이라 최댓값 기준) |
 | `initial` | freestream | `freestream` / `rest` (정지 유체) |
 | `moment_x`, `moment_y` | 0.25, 0 | 모멘트 기준점 |
 | `output` | out | 출력 접두어 |
@@ -49,10 +52,13 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `pressure_outlet` | 아음속 유출: 정압 = p∞, 밀도·속도는 외삽. 경계층이 빠져나가는 출구에 사용 (원방 조건은 경계층을 자유류 쪽으로 끌어당김) |
 | `slip_wall` | 비점성 벽: 법선 속도 반사, 압력은 선형 외삽 (곡면 벽에서 2차 정확도) |
 | `symmetry` | 대칭면: 거울상 |
-| `noslip_wall` | 점성 벽. `u=`, `v=`: 벽 속도, `T=`: 벽 온도(없으면 단열) |
-| `periodic` | i 방향만 (O-격자). 격자의 첫·마지막 i 격자선이 일치해야 함 |
+| `noslip_wall` | 점성 벽. `u=`, `v=`: 벽 병진 속도, `omega=`: (`cx`, `cy`) 중심 강체 회전 각속도(반시계 +), `T=`: 벽 온도(없으면 단열). 압력은 선형 외삽 |
+| `periodic` | i 방향만: O-격자(첫·마지막 i 격자선 일치) 또는 `periodic_i = true`인 병진 주기 채널 |
 
 각 경계면은 정확히 한 번씩 지정되어야 한다(검사함). 벽(`slip_wall`, `noslip_wall`)이 힘 적분에 들어간다.
+
+벽면 플럭스: 비점성 플럭스는 벽 압력만 (0, p_w S, p_w u_w·S) 쓴다. p_w는 벽 쪽 내부 면 상태의 반사 Riemann 해(압축이면 p + ρa q, 팽창이면 등엔트로피)이고, ghost 셀은 재구성·점성 기울기에만 쓰인다.
+단열 벽의 열유속은 0, 점성 유동 속 `slip_wall`은 마찰 없는 벽(법선 응력만)이다. 그래서 닫힌 영역에서도 잔차의 합이 정확히 0이 된다.
 
 ## 출력
 
@@ -66,5 +72,17 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 
 ## 예제
 
-`cases/` 폴더: `wedge`(초음속 경사 충격파), `naca0012_euler`(아음속·천음속), `flat_plate`(Blasius), `cavity`(Ghia).
+`cases/` 폴더:
+
+| 폴더 | 내용 | 기준 |
+|---|---|---|
+| `couette` | 압축성 Couette (점성 가열, 등온/단열 벽), 주기 채널 | 정해 |
+| `poiseuille` | 체적력 구동 Poiseuille, 주기 채널 | 정해 |
+| `taylor_couette` | 회전 원통 사이 유동, O-격자 | 정해 |
+| `expansion` | M = 2, 10° 볼록 모서리 Prandtl–Meyer 팽창 | 정해 |
+| `wedge` | M = 2, 10° 압축 경사면 | 경사 충격파 정해 |
+| `cylinder` | 비점성 원기둥 (반영역, 대칭면) | d'Alembert, 퍼텐셜 유동 |
+| `naca0012_euler` | 아음속·천음속 | 패널법, 격자 수렴 |
+| `flat_plate` | 층류 평판 | Blasius |
+| `cavity` | Re = 100 | Ghia et al. (1982) |
 격자는 `tools/grids/make_grids.py`로 만들고, 전체 검증은 `tools/validation/run_validation.sh`.

@@ -57,6 +57,11 @@ struct RoeOptions {
     // Harten threshold delta = entropyFixFactor * (|q_roe| + a_roe), applied to the two
     // acoustic waves only (k = 0, 3), the ones that can be sonic. 0 switches the fix off.
     Real entropyFixFactor = 0.1;
+    // Rieper's low-Mach fix (LMRoe, J. Comput. Phys. 230, 2011): the normal-velocity jump in the
+    // acoustic waves is scaled by z = min(1, max(M_L, M_R)). Without it the dissipation of the
+    // velocity jump makes pressure fluctuations O(M) instead of O(M^2), and the error of a
+    // steady low-Mach solution grows like 1/M on a fixed grid.
+    bool lowMachFix = false;
 };
 
 // Roe numerical flux through a face with area vector S:

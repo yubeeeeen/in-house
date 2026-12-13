@@ -85,14 +85,22 @@ StructuredMesh buildMesh(int ni, int nj, std::vector<Vec2> nodes, bool periodicI
             }
         }
 
+    if (periodicI) {
+        m.period = m.node(ni, 0) - m.node(0, 0);
+        Real scale = 0.0;
+        for (int j = 0; j < nj; ++j) scale = std::fmax(scale, norm(m.node(1, j) - m.node(0, j)));
+        for (int j = 0; j <= nj; ++j)
+            if (norm(m.node(ni, j) - m.node(0, j) - m.period) > 1e-10 * scale + 1e-14)
+                throw std::runtime_error("mesh: periodic i-boundaries are not a translation of each other");
+    }
     // ghost geometry, i-direction
     for (int j = 0; j < nj; ++j)
         for (int g = 1; g <= kGhost; ++g) {
             const int lo = m.cell(-g, j), hi = m.cell(ni - 1 + g, j);
             if (periodicI) {
                 const int srcLo = m.cell(ni - g, j), srcHi = m.cell(g - 1, j);
-                m.centroid[lo] = m.centroid[srcLo];
-                m.centroid[hi] = m.centroid[srcHi];
+                m.centroid[lo] = m.centroid[srcLo] - m.period;
+                m.centroid[hi] = m.centroid[srcHi] + m.period;
                 m.volume[lo] = m.volume[srcLo];
                 m.volume[hi] = m.volume[srcHi];
             } else {
@@ -116,13 +124,14 @@ StructuredMesh buildMesh(int ni, int nj, std::vector<Vec2> nodes, bool periodicI
     return m;
 }
 
-StructuredMesh cartesianMesh(int ni, int nj, Real x0, Real x1, Real y0, Real y1, Real ratioX, Real ratioY) {
+StructuredMesh cartesianMesh(int ni, int nj, Real x0, Real x1, Real y0, Real y1, Real ratioX, Real ratioY,
+                             bool periodicI) {
     const auto sx = stretchedDistribution(ni, ratioX), sy = stretchedDistribution(nj, ratioY);
     std::vector<Vec2> nodes;
     nodes.reserve((ni + 1) * (nj + 1));
     for (int j = 0; j <= nj; ++j)
         for (int i = 0; i <= ni; ++i) nodes.push_back({x0 + (x1 - x0) * sx[i], y0 + (y1 - y0) * sy[j]});
-    return buildMesh(ni, nj, std::move(nodes));
+    return buildMesh(ni, nj, std::move(nodes), periodicI);
 }
 
 StructuredMesh readPlot3d(const std::string& path) {

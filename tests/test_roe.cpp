@@ -210,3 +210,28 @@ TEST_CASE("entropy fix acts only near a sonic point") {
     const Cons plain = roeFlux(Ls, Rs, S, gas, {0.0});
     CHECK(std::fabs(fixed.rho - plain.rho) > 1e-6);
 }
+
+TEST_CASE("roeFlux low-Mach fix: unchanged at M >= 1 or without a normal-velocity jump, less dissipation otherwise") {
+    const cfd2d::GasModel gas{1.4};
+    const cfd2d::Vec2 S{0.6, 0.8};
+    cfd2d::flux::RoeOptions roe, lm;
+    lm.lowMachFix = true;
+    auto same = [&](const cfd2d::Prim& L, const cfd2d::Prim& R) {
+        const auto a = cfd2d::flux::roeFlux(L, R, S, gas, roe), b = cfd2d::flux::roeFlux(L, R, S, gas, lm);
+        return a.rho == doctest::Approx(b.rho) && a.rhou == doctest::Approx(b.rhou) && a.rhov == doctest::Approx(b.rhov) &&
+               a.rhoE == doctest::Approx(b.rhoE);
+    };
+    // supersonic states: z = 1
+    CHECK(same({1.0, 1.5, 0.2, 1.0 / 1.4}, {1.1, 1.3, 0.1, 1.2 / 1.4}));
+    // low Mach, jumps in p, rho and tangential velocity only (normal velocity continuous)
+    CHECK(same({1.0, 0.08, -0.06, 1.0 / 1.4}, {1.02, 0.08 + 0.01 * 0.8, -0.06 - 0.01 * 0.6, 1.01 / 1.4}));
+    // low Mach with a normal-velocity jump: the acoustic dissipation of the jump is scaled by z ~ M
+    const cfd2d::Prim L{1.0, 0.03, 0.04, 1.0 / 1.4}, R{1.0, 0.03 + 0.02 * 0.6, 0.04 + 0.02 * 0.8, 1.0 / 1.4};
+    const auto a = cfd2d::flux::roeFlux(L, R, S, gas, roe), b = cfd2d::flux::roeFlux(L, R, S, gas, lm);
+    const auto c = 0.5 * (cfd2d::flux::physicalFlux(L, S, gas) + cfd2d::flux::physicalFlux(R, S, gas));
+    // momentum dissipation along n: Roe ~ rho a dq |S|, LMRoe ~ z rho a dq |S|, z = M_R = 0.07
+    const cfd2d::Real dRoe = c.rhou * 0.6 + c.rhov * 0.8 - (a.rhou * 0.6 + a.rhov * 0.8);
+    const cfd2d::Real dLm = c.rhou * 0.6 + c.rhov * 0.8 - (b.rhou * 0.6 + b.rhov * 0.8);
+    CHECK(dRoe > 0.0);
+    CHECK(dLm == doctest::Approx(0.07 * dRoe).epsilon(0.05));
+}

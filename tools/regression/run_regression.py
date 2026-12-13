@@ -15,7 +15,8 @@ Metrics
             largest jump of rho between neighbouring cells inside the rarefaction fan (an expansion
             shock appears there when the entropy fix is off)
   solver  : cfd2d on a case file (key "case", optional "set" overrides, fixed iteration count):
-            final residual, CL, CD, CM
+            final residual, CL, CD, CM, and rho, u, v, p of the cells listed in "probes" ([i, j] pairs).
+            "ignore" drops metrics (e.g. a residual at round-off level after full convergence).
 Only the Python standard library is used (runs on a bare CI image).
 """
 import argparse
@@ -45,8 +46,18 @@ def run_case(build, case):
             cmd = [str(exe), str(ROOT / case["case"]), *case.get("set", []), f"output={tmp}/out"]
             subprocess.run(cmd, capture_output=True, text=True, check=True)
             summary = dict(line.split() for line in Path(f"{tmp}/out_summary.txt").read_text().splitlines())
-        return {"residual": float(summary["residual"]), "cl": float(summary["cl"]), "cd": float(summary["cd"]),
-                "cm": float(summary["cm"])}
+            metrics = {k: float(summary[k]) for k in ("residual", "cl", "cd", "cm")}
+            probes = {tuple(p) for p in case.get("probes", [])}
+            if probes:
+                with open(f"{tmp}/out_cells.csv") as f:
+                    for r in csv.DictReader(f):
+                        ij = (int(r["i"]), int(r["j"]))
+                        if ij in probes:
+                            for q in ("rho", "u", "v", "p"):
+                                metrics[f"cell{ij[0]}_{ij[1]}.{q}"] = float(r[q])
+        for k in case.get("ignore", []):
+            metrics.pop(k, None)
+        return metrics
     out = subprocess.run([str(exe), *case["args"]], capture_output=True, text=True, check=True).stdout
     if case["kind"] == "mms":
         metrics = {}

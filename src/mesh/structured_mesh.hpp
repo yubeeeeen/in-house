@@ -9,7 +9,8 @@
 //
 // Ghost-cell geometry: point reflection of the interior cells through the boundary-face midpoint
 // (grid lines continued straight), except across a periodic i-boundary (O-grid), where the ghost
-// cells are the real cells on the other side.
+// cells are the real cells on the other side, shifted by the period (zero for an O-grid, the
+// channel length for a translationally periodic channel).
 #pragma once
 
 #include "core/types.hpp"
@@ -24,7 +25,8 @@ constexpr int kGhost = 2;
 struct StructuredMesh {
     int ni = 0;  // cells in i
     int nj = 0;  // cells in j
-    bool periodicI = false;  // node (0, j) coincides with node (ni, j): O-grid
+    bool periodicI = false;  // i-direction periodic: O-grid or translationally periodic channel
+    Vec2 period{};           // node (ni, j) - node (0, j), the same for all j (zero for an O-grid)
 
     std::vector<Vec2> nodes;     // (ni+1)(nj+1)
     std::vector<Vec2> centroid;  // per cell, incl. ghosts
@@ -42,13 +44,14 @@ struct StructuredMesh {
 };
 
 // Compute face area vectors, volumes and centroids (incl. ghost geometry) from the nodes.
-// Throws std::runtime_error for a cell with non-positive area (wrong orientation or folded grid).
+// Throws std::runtime_error for a cell with non-positive area (wrong orientation or folded grid), and
+// for periodicI when node (ni, j) - node (0, j) is not the same translation for every j.
 StructuredMesh buildMesh(int ni, int nj, std::vector<Vec2> nodes, bool periodicI = false);
 
 // Rectangle [x0, x1] x [y0, y1]; ratioX / ratioY > 1 stretches geometrically towards x0 / y0
 // (ratio = size of the last cell / size of the first cell).
 StructuredMesh cartesianMesh(int ni, int nj, Real x0, Real x1, Real y0, Real y1, Real ratioX = 1.0,
-                             Real ratioY = 1.0);
+                             Real ratioY = 1.0, bool periodicI = false);
 
 // 2D Plot3D, single block, ASCII ("1\n ni nj\n x... y..." with node counts, i fastest; the leading
 // block count line is optional). periodicI is detected when the first and last i-lines coincide.

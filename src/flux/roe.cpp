@@ -45,7 +45,8 @@ namespace {
 
 // Wave decomposition for a Roe average that the caller has already computed
 // (roeFlux needs the average twice: for the waves and for the entropy-fix threshold).
-WaveDecomposition wavesFromAverage(const Prim& L, const Prim& R, Vec2 n, const RoeAverage& m) {
+// dQscale multiplies the normal-velocity jump in the acoustic waves (1 = Roe; < 1 low-Mach fix).
+WaveDecomposition wavesFromAverage(const Prim& L, const Prim& R, Vec2 n, const RoeAverage& m, Real dQscale = 1.0) {
     const Real a = m.a;
     const Real q = m.u * n.x + m.v * n.y;    // normal velocity
     const Real w = -m.u * n.y + m.v * n.x;   // tangential velocity
@@ -61,10 +62,10 @@ WaveDecomposition wavesFromAverage(const Prim& L, const Prim& R, Vec2 n, const R
     wd.lambda = {q - a, q, q, q + a};
 
     wd.alpha = {
-        (dP - m.rho * a * dQ) / (2.0 * a * a),
+        (dP - m.rho * a * dQscale * dQ) / (2.0 * a * a),
         dRho - dP / (a * a),
         m.rho * dW,
-        (dP + m.rho * a * dQ) / (2.0 * a * a),
+        (dP + m.rho * a * dQscale * dQ) / (2.0 * a * a),
     };
 
     wd.r = {
@@ -93,7 +94,13 @@ Cons roeFlux(const Prim& L, const Prim& R, Vec2 S, const GasModel& gas, const Ro
 
     // upwind dissipation: sum over waves of |lambda| alpha r
     const RoeAverage m = roeAverage(L, R, gas);  // computed once, used by waves and entropy fix
-    const WaveDecomposition wd = wavesFromAverage(L, R, n, m);
+    Real z = 1.0;
+    if (options.lowMachFix) {
+        const Real ML = std::sqrt((L.u * L.u + L.v * L.v) / (gas.gamma * L.p / L.rho));
+        const Real MR = std::sqrt((R.u * R.u + R.v * R.v) / (gas.gamma * R.p / R.rho));
+        z = std::fmin(1.0, std::fmax(ML, MR));
+    }
+    const WaveDecomposition wd = wavesFromAverage(L, R, n, m, z);
     const Real delta = options.entropyFixFactor * (std::fabs(m.u * n.x + m.v * n.y) + m.a);
 
     Cons dissipation{};

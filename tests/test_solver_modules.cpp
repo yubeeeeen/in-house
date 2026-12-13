@@ -2,6 +2,7 @@
 #include "bc/boundary.hpp"
 #include "io/config.hpp"
 #include "mesh/structured_mesh.hpp"
+#include "solver/case_setup.hpp"
 #include "solver/flow_solver.hpp"
 #include "viscous/viscous.hpp"
 
@@ -241,4 +242,111 @@ TEST_CASE("config: parsing, overrides, unknown keys") {
     const auto unused = c.unusedKeys();
     REQUIRE(unused.size() == 1);
     CHECK(unused[0] == "typo");
+}
+
+TEST_CASE("mesh: translationally periodic channel, ghost centroids shifted by the period") {
+    const auto m = mesh::cartesianMesh(4, 3, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, true);
+    CHECK(m.periodicI);
+    CHECK(m.period.x == doctest::Approx(2.0));
+    CHECK(m.period.y == doctest::Approx(0.0).epsilon(1e-15));
+    for (int j = 0; j < 3; ++j) {
+        // ghost (-1, j) continues the grid to the left of cell (0, j): x = -0.25
+        CHECK(m.centroid[m.cell(-1, j)].x == doctest::Approx(-0.25));
+        CHECK(m.centroid[m.cell(-2, j)].x == doctest::Approx(-0.75));
+        CHECK(m.centroid[m.cell(4, j)].x == doctest::Approx(2.25));
+        CHECK(m.centroid[m.cell(5, j)].y == doctest::Approx(m.centroid[m.cell(1, j)].y));
+    }
+    // a sheared grid whose i-boundaries are not translates of each other is rejected
+    std::vector<Vec2> nodes;
+    for (int j = 0; j <= 2; ++j)
+        for (int i = 0; i <= 2; ++i) nodes.push_back({i + (i == 2 ? 0.1 * j : 0.0), static_cast<Real>(j)});
+    CHECK_THROWS(mesh::buildMesh(2, 2, nodes, true));
+}
+
+TEST_CASE("bc: rotating no-slip wall, ghost velocity averages to omega x r at the face") {
+    // ring of 16 cells, inner radius 1, outer 2; i clockwise, j outward
+    const int ni = 16, nj = 2;
+    std::vector<Vec2> nodes;
+    for (int j = 0; j <= nj; ++j)
+        for (int i = 0; i <= ni; ++i) {
+            const Real t = -2.0 * M_PI * (i % ni) / ni, r = 1.0 + 0.5 * j;
+            nodes.push_back({r * std::cos(t), r * std::sin(t)});
+        }
+    const auto m = mesh::buildMesh(ni, nj, nodes, true);
+    bc::Conditions c;
+    bc::Segment wall{bc::Side::JMin, 0, -1, bc::Type::NoSlipWall, {}, 0.0};
+    wall.wallOmega = 0.3;
+    c.segments = {{bc::Side::IMin, 0, -1, bc::Type::Periodic}, {bc::Side::IMax, 0, -1, bc::Type::Periodic}, wall,
+                  {bc::Side::JMax, 0, -1, bc::Type::NoSlipWall}};
+    REQUIRE_NOTHROW(bc::validate(m, c));
+    std::vector<Prim> W(m.cellCount(), Prim{1.0, 0.0, 0.0, 1.0 / 1.4});
+    bc::apply(m, c, GasModel{1.4}, W);
+    for (int i = 0; i < ni; ++i) {
+        const Vec2 x = bc::faceCentre(m, bc::Side::JMin, i);
+        const Prim& g = W[m.cell(i, -1)];
+        const Prim& in = W[m.cell(i, 0)];
+        CHECK(0.5 * (g.u + in.u) == doctest::Approx(-0.3 * x.y).epsilon(1e-12));
+        CHECK(0.5 * (g.v + in.v) == doctest::Approx(0.3 * x.x).epsilon(1e-12));
+    }
+}
+
+TEST_CASE("solver: walls are impermeable, residuals of a closed box sum to zero") {
+    // Box with slip and no-slip (resting, adiabatic) walls and a pressure bump. The cell residuals
+    // telescope, so their sum is the net flux through the walls: it must vanish for mass, and for
+    // energy (resting adiabatic walls do no work and conduct no heat). Before the wall-flux fix the
+    // Roe dissipation of the face pressure jump leaked mass, which a closed domain cannot shed
+    // (Taylor-Couette stalled at 1e-7). (LU-SGS with local time steps is not conservative in
+    // pseudo-time, so the test checks the residual, i.e. the steady equations.)
+    const auto m = distortedMesh(12, 0.2);
+    bc::Conditions c;
+    c.freeStream = {1.0, 0.0, 0.0, 1.0 / 1.4};
+    c.segments = {{bc::Side::JMin, 0, -1, bc::Type::SlipWall},
+                  {bc::Side::JMax, 0, -1, bc::Type::NoSlipWall},
+                  {bc::Side::IMin, 0, -1, bc::Type::NoSlipWall},
+                  {bc::Side::IMax, 0, -1, bc::Type::SlipWall}};
+    viscous::Model v;
+    v.muRef = 0.01;
+    solver::Options o;
+    o.cfl = 5;
+    solver::FlowSolver s(m, c, GasModel{1.4}, v, o);
+    s.initialize([](Vec2 x) {
+        const Real b = std::exp(-20.0 * ((x.x - 0.4) * (x.x - 0.4) + (x.y - 0.6) * (x.y - 0.6)));
+        return Prim{1.0 + 0.2 * b, 0.1 * b, -0.05 * b, (1.0 + 0.3 * b) / 1.4};
+    });
+    for (int pass = 0; pass < 2; ++pass) {
+        s.computeResidual();
+        Real mass = 0.0, energy = 0.0, scale = 0.0;
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) {
+                const Cons& r = s.residual()[m.cell(i, j)];
+                mass += r.rho;
+                energy += r.rhoE;
+                scale += std::fabs(r.rho) + std::fabs(r.rhoE);
+            }
+        REQUIRE(scale > 1e-3);
+        CHECK(std::fabs(mass) < 1e-14 * scale);
+        CHECK(std::fabs(energy) < 1e-14 * scale);
+        s.run(20, 0.0);
+    }
+}
+
+TEST_CASE("config: periodic channel, body force, rotating wall") {
+    const std::string path = "test_channel.cfg";
+    {
+        std::ofstream f(path);
+        f << "grid = cartesian 4 8 0 0.5 0 1\nperiodic_i = true\nref_velocity = 0.1\nreynolds = 10\n"
+             "body_force = 0.01 0\nbc = imin periodic\nbc = imax periodic\n"
+             "bc = jmin noslip_wall omega=0.2 cx=1 cy=-1 T=1.1\nbc = jmax noslip_wall\n";
+    }
+    auto cfg = io::Config::fromFile(path);
+    std::remove(path.c_str());
+    auto c = solver::setupCase(cfg);
+    CHECK(c.solver->mesh().periodicI);
+    CHECK(c.solver->options().bodyForce.x == doctest::Approx(0.01));
+    const auto& seg = c.solver->conditions().segments[2];
+    CHECK(seg.wallOmega == doctest::Approx(0.2));
+    CHECK(seg.rotationCentre.x == doctest::Approx(1.0));
+    CHECK(seg.rotationCentre.y == doctest::Approx(-1.0));
+    CHECK(seg.wallTemperature == doctest::Approx(1.1));
+    CHECK(cfg.unusedKeys().empty());
 }

@@ -6,6 +6,7 @@
   cavity   : unit square, nodes clustered towards all four walls (tanh)
   plate    : flat plate domain, x clustered at the leading edge, y at the wall
   wavy     : smooth, non-orthogonal grid on [0,1]^2 for the MMS metric test
+  annulus  : O-grid between circles r1 < r2 (Taylor-Couette; cylinder in a far field with --wall)
 
 usage:
   make_grids.py naca0012 OUT.p3d [--ni 256 --nj 128 --radius 100 --wall 2e-3]
@@ -13,6 +14,8 @@ usage:
   make_grids.py cavity OUT.p3d [--n 128 --beta 1.5]
   make_grids.py plate OUT.p3d [--ni 120 --nj 80 --wall 2e-4]
   make_grids.py wavy OUT.p3d [--n 32 --amp 0.05]
+  make_grids.py annulus OUT.p3d [--ni 128 --nj 32 --r1 1 --r2 2 --wall 0 --half]
+                (wall > 0: first radial spacing; --half: upper half, symmetry planes at imin/imax)
 Node counts are cells + 1.
 """
 import argparse
@@ -145,6 +148,21 @@ def wavy(a):
     write_p3d(a.out, x, y)
 
 
+def annulus(a):
+    # i runs clockwise (theta decreasing) so that +i x +j (j outward) points out of the plane;
+    # the last i-line repeats the first (periodic O-grid)
+    # --half: upper half (theta from pi down to 0), i-boundaries on the x-axis (symmetry planes)
+    th = math.pi - np.linspace(0.0, math.pi, a.ni + 1) if a.half else -np.linspace(0.0, 2.0 * math.pi, a.ni + 1)
+    r = a.r1 + (geometric(a.nj, a.wall, a.r2 - a.r1) if a.wall > 0 else np.linspace(0.0, a.r2 - a.r1, a.nj + 1))
+    x = r[:, None] * np.cos(th)[None, :]
+    y = r[:, None] * np.sin(th)[None, :]
+    if not a.half:
+        x[:, -1], y[:, -1] = x[:, 0], y[:, 0]
+    else:
+        y[:, 0] = y[:, -1] = 0.0
+    write_p3d(a.out, x, y)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="kind", required=True)
@@ -185,6 +203,15 @@ def main():
     p.add_argument("--n", type=int, default=32)
     p.add_argument("--amp", type=float, default=0.05)
     p.set_defaults(fn=wavy)
+    p = sub.add_parser("annulus")
+    p.add_argument("out")
+    p.add_argument("--ni", type=int, default=128)
+    p.add_argument("--nj", type=int, default=32)
+    p.add_argument("--r1", type=float, default=1.0)
+    p.add_argument("--r2", type=float, default=2.0)
+    p.add_argument("--wall", type=float, default=0.0)
+    p.add_argument("--half", action="store_true")
+    p.set_defaults(fn=annulus)
     a = ap.parse_args()
     a.fn(a)
 

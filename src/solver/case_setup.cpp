@@ -23,14 +23,17 @@ mesh::StructuredMesh buildGrid(const io::Config& cfg) {
     if (w[0] == "plot3d") {
         if (w.size() != 2) throw std::runtime_error("config: grid = plot3d FILE");
         const std::string path = w[1].front() == '/' ? w[1] : cfg.directory() + "/" + w[1];
-        return mesh::readPlot3d(path);
+        auto m = mesh::readPlot3d(path);
+        if (cfg.getBool("periodic_i", false) && !m.periodicI) return mesh::buildMesh(m.ni, m.nj, m.nodes, true);
+        return m;
     }
     if (w[0] == "cartesian") {
         if (w.size() != 7 && w.size() != 9)
             throw std::runtime_error("config: grid = cartesian NI NJ X0 X1 Y0 Y1 [RATIO_X RATIO_Y]");
         const int ni = std::stoi(w[1]), nj = std::stoi(w[2]);
         const Real rx = w.size() == 9 ? std::stod(w[7]) : 1.0, ry = w.size() == 9 ? std::stod(w[8]) : 1.0;
-        return mesh::cartesianMesh(ni, nj, std::stod(w[3]), std::stod(w[4]), std::stod(w[5]), std::stod(w[6]), rx, ry);
+        return mesh::cartesianMesh(ni, nj, std::stod(w[3]), std::stod(w[4]), std::stod(w[5]), std::stod(w[6]), rx, ry,
+                                   cfg.getBool("periodic_i", false));
     }
     throw std::runtime_error("config: unknown grid kind '" + w[0] + "'");
 }
@@ -38,7 +41,7 @@ mesh::StructuredMesh buildGrid(const io::Config& cfg) {
 // bc = SIDE TYPE [BEGIN END] [u=.. v=.. T=..]
 bc::Segment parseSegment(const std::string& line) {
     const auto w = io::splitWords(line);
-    if (w.size() < 2) throw std::runtime_error("config: bc = SIDE TYPE [BEGIN END] [u=U v=V T=TW]");
+    if (w.size() < 2) throw std::runtime_error("config: bc = SIDE TYPE [BEGIN END] [u=U v=V T=TW omega=W cx=X cy=Y]");
     bc::Segment s;
     s.side = bc::parseSide(w[0]);
     s.type = bc::parseType(w[1]);
@@ -56,6 +59,9 @@ bc::Segment parseSegment(const std::string& line) {
         if (key == "u") s.wallVelocity.x = val;
         else if (key == "v") s.wallVelocity.y = val;
         else if (key == "T") s.wallTemperature = val;
+        else if (key == "omega") s.wallOmega = val;
+        else if (key == "cx") s.rotationCentre.x = val;
+        else if (key == "cy") s.rotationCentre.y = val;
         else throw std::runtime_error("config: unknown bc parameter '" + key + "'");
     }
     return s;
@@ -96,6 +102,7 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.recon.variables = vars == "primitive" ? reconstruction::Variables::Primitive : reconstruction::Variables::Characteristic;
     o.recon.venkatK = cfg.getReal("venkat_k", o.recon.venkatK);
     o.roe.entropyFixFactor = cfg.getReal("entropy_fix", o.roe.entropyFixFactor);
+    o.roe.lowMachFix = cfg.getBool("low_mach_fix", false);
     const std::string integ = cfg.get("integrator", "lusgs");
     if (integ != "lusgs" && integ != "rk4") throw std::runtime_error("config: integrator = lusgs | rk4");
     o.integrator = integ == "lusgs" ? Integrator::LUSGS : Integrator::RK4;
@@ -104,6 +111,11 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.cflRampIterations = static_cast<int>(cfg.getInt("cfl_ramp", 100));
     o.lusgsOmega = cfg.getReal("omega", 1.0);
     o.firstOrderIterations = cfg.getInt("first_order_iter", 0);
+    if (cfg.has("body_force")) {
+        const auto f = io::splitWords(cfg.get("body_force", ""));
+        if (f.size() != 2) throw std::runtime_error("config: body_force = FX FY");
+        o.bodyForce = {std::stod(f[0]), std::stod(f[1])};
+    }
 
     c.maxIter = cfg.getInt("max_iter", 1000);
     c.tol = cfg.getReal("tol", 1e-8);

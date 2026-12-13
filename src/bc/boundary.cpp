@@ -63,6 +63,21 @@ Vec2 inwardArea(const StructuredMesh& m, Side s, int k) {
     return {};
 }
 
+Vec2 faceCentre(const StructuredMesh& m, Side s, int k) {
+    switch (s) {
+        case Side::IMin: return 0.5 * (m.node(0, k) + m.node(0, k + 1));
+        case Side::IMax: return 0.5 * (m.node(m.ni, k) + m.node(m.ni, k + 1));
+        case Side::JMin: return 0.5 * (m.node(k, 0) + m.node(k + 1, 0));
+        case Side::JMax: return 0.5 * (m.node(k, m.nj) + m.node(k + 1, m.nj));
+    }
+    return {};
+}
+
+Vec2 wallVelocity(const Segment& seg, Vec2 x) {
+    const Vec2 r = x - seg.rotationCentre;
+    return {seg.wallVelocity.x - seg.wallOmega * r.y, seg.wallVelocity.y + seg.wallOmega * r.x};
+}
+
 int interiorCell(const StructuredMesh& m, Side s, int k, int layer) {
     switch (s) {
         case Side::IMin: return m.cell(layer, k);
@@ -195,13 +210,19 @@ void apply(const StructuredMesh& m, const Conditions& c, const GasModel& gas, st
                         break;
                     }
                     case Type::NoSlipWall: {
-                        Wg = {Wi.rho, 2.0 * seg.wallVelocity.x - Wi.u, 2.0 * seg.wallVelocity.y - Wi.v, Wi.p};
-                        if (seg.wallTemperature > 0.0) {
-                            const Real Ti = gas.gamma * Wi.p / Wi.rho;
-                            // T_ghost = 2 Tw - Ti, kept positive for a strongly cooled first cell
-                            const Real Tg = std::fmax(2.0 * seg.wallTemperature - Ti, 0.5 * seg.wallTemperature);
-                            Wg.rho = gas.gamma * Wi.p / Tg;
-                        }
+                        // Pressure extrapolated linearly as for the slip wall: dp/dn != 0 at a wall
+                        // with curvature and tangential velocity (rho u_w^2 / R on a rotating
+                        // cylinder); a mirrored pressure gives an O(h) face pressure jump, which the
+                        // Roe dissipation turns into a spurious mass flux through the wall cells.
+                        const Vec2 uw = wallVelocity(seg, faceCentre(m, seg.side, k));
+                        const Real p0 = W[interiorCell(m, seg.side, k, 0)].p, p1 = W[interiorCell(m, seg.side, k, 1)].p;
+                        const Real pg = std::clamp(p0 + (layer + 1) * (p0 - p1), 0.5 * Wi.p, 2.0 * Wi.p);
+                        const Real Ti = gas.gamma * Wi.p / Wi.rho;
+                        // adiabatic: T_ghost = T_i; isothermal: T_ghost = 2 Tw - Ti (kept positive)
+                        const Real Tg = seg.wallTemperature > 0.0
+                                            ? std::fmax(2.0 * seg.wallTemperature - Ti, 0.5 * seg.wallTemperature)
+                                            : Ti;
+                        Wg = {gas.gamma * pg / Tg, 2.0 * uw.x - Wi.u, 2.0 * uw.y - Wi.v, pg};
                         break;
                     }
                     case Type::Periodic: {

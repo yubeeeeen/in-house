@@ -25,7 +25,7 @@ enum class Type {
     SlipWall,          // inviscid wall: normal velocity mirrored, pressure extrapolated (curved walls)
     Symmetry,          // symmetry plane: mirror image of the interior state
     NoSlipWall,        // viscous wall, optional wall velocity, adiabatic or isothermal
-    Periodic,          // i-direction only (O-grid); ghost cells are the cells on the other side
+    Periodic,          // i-direction only (O-grid or periodic channel); ghosts = cells on the other side
     Dirichlet,         // ghost state from a function of position (verification)
 };
 
@@ -34,8 +34,10 @@ struct Segment {
     int begin = 0;  // first face index along the side
     int end = -1;   // one past the last; -1 = to the end of the side
     Type type = Type::Farfield;
-    Vec2 wallVelocity{};          // NoSlipWall
+    Vec2 wallVelocity{};          // NoSlipWall: translation velocity ...
     Real wallTemperature = 0.0;   // NoSlipWall: T = a^2 = gamma p / rho; <= 0 means adiabatic
+    Real wallOmega = 0.0;         // NoSlipWall: ... plus rigid rotation omega x (x - rotationCentre), ccw > 0
+    Vec2 rotationCentre{};
 };
 
 // Point-vortex correction of the far-field state for lifting bodies (Thomas & Salas 1986):
@@ -68,6 +70,12 @@ int sideLength(const mesh::StructuredMesh& m, Side s);
 
 // Unit normal and area vector of boundary face k on side s, pointing INTO the domain.
 Vec2 inwardArea(const mesh::StructuredMesh& m, Side s, int k);
+
+// Centre of boundary face k on side s.
+Vec2 faceCentre(const mesh::StructuredMesh& m, Side s, int k);
+
+// Velocity of a no-slip wall segment at x.
+Vec2 wallVelocity(const Segment& seg, Vec2 x);
 
 // Interior cell index next to boundary face k on side s, `layer` cells away (0 = adjacent),
 // and the ghost cell `layer` cells outside (0 = first ghost layer).

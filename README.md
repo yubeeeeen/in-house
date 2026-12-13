@@ -140,7 +140,7 @@ python3 tools/parallel/scaling.py --partition block                             
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-tools/validation/run_validation.sh           # 격자 생성 → 모든 케이스 실행 → 기준값과 비교 (약 15분)
+tools/validation/run_validation.sh           # 격자 생성 → 모든 케이스 실행 → 기준값과 비교 (약 20분)
 build/cfd2d cases/wedge/case.cfg             # 케이스 하나 (격자는 tools/grids/make_grids.py로 먼저 생성)
 python3 tools/mms/run_order_study.py --exe build/ns_mms --order 2 -- --mu 0.01 --grid wavy   # 점성 MMS, 곡선 격자
 ```
@@ -148,7 +148,11 @@ python3 tools/mms/run_order_study.py --exe build/ns_mms --order 2 -- --mu 0.01 -
 | 케이스 | 기준 | 결과 요약 |
 |---|---|---|
 | Navier–Stokes / Euler MMS (직교, 비직교 격자) | 이론 차수 2 | 가장 조밀한 쌍에서 1.85–2.08 |
-| 초음속 압축 경사면 M = 2, 10° | 경사 충격파 정해 | 충격파 각 +0.014°, p2/p1 +0.005 % |
+| 압축성 Couette·Poiseuille (점성 가열, 주기 채널) | 정해 | u, T 2.00차 |
+| Taylor–Couette (회전 원통, O-격자) | 정해 | u_θ, T 1.93–1.99차 |
+| Prandtl–Meyer 팽창 M = 2, 10° | 정해 | p2/p1 +0.003 %, M2 −0.005 % (240 × 160) |
+| 비점성 원기둥 M = 0.05–0.2 | d'Alembert (CD → 0) | CD 약 3차로 감소, `low_mach_fix`로 M 무관 |
+| 초음속 압축 경사면 M = 2, 10° | 경사 충격파 정해 | 충격파 각 +0.017°, p2/p1 +0.006 % |
 | NACA 0012 Euler M = 0.5, α = 1.25° | 패널법 + 압축성 보정, 가짜 항력 → 0 | VALIDATION.md |
 | NACA 0012 Euler M = 0.8, α = 1.25° | 격자 수렴 | VALIDATION.md |
 | 층류 평판 Re = 1e5 | Blasius | Cf 1.7 % 이내, CD +1.3 % |

@@ -48,6 +48,31 @@ FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel g
     lambdaV_.assign(n, {});
     Fi_.assign((mesh_.ni + 1) * mesh_.nj, Cons{});
     Fj_.assign(mesh_.ni * (mesh_.nj + 1), Cons{});
+    wallI_.assign(Fi_.size(), 0);
+    wallJ_.assign(Fj_.size(), 0);
+    wallVelI_.assign(Fi_.size(), Vec2{});
+    wallVelJ_.assign(Fj_.size(), Vec2{});
+    wallPI_.assign(Fi_.size(), 0.0);
+    wallPJ_.assign(Fj_.size(), 0.0);
+    const auto& m = mesh_;
+    for (const auto& seg : bcs_.segments) {
+        if (!bc::isWall(seg.type)) continue;
+        const int end = seg.end < 0 ? bc::sideLength(m, seg.side) : seg.end;
+        for (int k = seg.begin; k < end; ++k) {
+            const Vec2 uw = seg.type == bc::Type::NoSlipWall ? bc::wallVelocity(seg, bc::faceCentre(m, seg.side, k)) : Vec2{};
+            int f = -1;
+            bool iSide = true;
+            switch (seg.side) {
+                case bc::Side::IMin: f = m.iface(0, k); break;
+                case bc::Side::IMax: f = m.iface(m.ni, k); break;
+                case bc::Side::JMin: f = m.jface(k, 0); iSide = false; break;
+                case bc::Side::JMax: f = m.jface(k, m.nj); iSide = false; break;
+            }
+            // 1: adiabatic no-slip, 2: isothermal no-slip, 3: slip wall (frictionless, adiabatic)
+            (iSide ? wallI_ : wallJ_)[f] = seg.type == bc::Type::SlipWall ? 3 : seg.wallTemperature > 0.0 ? 2 : 1;
+            (iSide ? wallVelI_ : wallVelJ_)[f] = uw;
+        }
+    }
 }
 
 void FlowSolver::initialize(const Prim& W) {
@@ -141,31 +166,71 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
     }
     if (visc_.enabled()) computeGradients();
 
-    auto faceFlux = [&](int L, int Rc, const Vec4& sL, const Vec4& sR, Vec2 S) {
+    // interiorRight: the interior cell is on the right of the face (wall on a min side)
+    auto faceFlux = [&](int L, int Rc, const Vec4& sL, const Vec4& sR, Vec2 S, char wall, Vec2 uw, bool interiorRight,
+                        Real& pWall) {
         reconstruction::FaceStates st = muscl ? reconstruction::faceStatesFromSlopes(W_[L], sL, W_[Rc], sR)
                                               : reconstruction::FaceStates{W_[L], W_[Rc]};
-        Cons F = flux::roeFlux(st.left, st.right, S, gas_, opt_.roe);
+        Cons F;
+        if (wall) {
+            // Impermeable wall: only the wall pressure acts, F = (0, p_w S, p_w u_w . S). p_w solves the
+            // reflection Riemann problem of the interior face state (linear acoustic for compression,
+            // isentropic for expansion). A ghost-cell Roe flux would also pass mass and energy
+            // ~ (p_ghost - p_interior) / 2a through the wall.
+            const Prim& Wi = interiorRight ? st.right : st.left;
+            const Real dS = norm(S);
+            const Vec2 n = (1.0 / dS) * S;
+            const Real qOut = (interiorRight ? -1.0 : 1.0) * ((Wi.u - uw.x) * n.x + (Wi.v - uw.y) * n.y);  // towards the wall
+            const Real a = gas_.soundSpeed(Wi);
+            const Real g = gas_.gamma;
+            const Real pw = qOut >= 0.0 ? Wi.p + Wi.rho * a * qOut
+                                        : Wi.p * std::pow(std::fmax(1.0 + 0.5 * (g - 1.0) * qOut / a, 0.0), 2.0 * g / (g - 1.0));
+            F = {0.0, pw * S.x, pw * S.y, pw * (uw.x * S.x + uw.y * S.y)};
+            pWall = pw;
+        } else {
+            F = flux::roeFlux(st.left, st.right, S, gas_, opt_.roe);
+        }
         if (visc_.enabled()) {
             const auto gf = viscous::faceGradient(W_[L], W_[Rc], grad_[L], grad_[Rc], m.centroid[L], m.centroid[Rc], gas_.gamma);
-            F = F - viscous::viscousFlux(W_[L], W_[Rc], gf, S, visc_);
+            Cons Fv = viscous::viscousFlux(W_[L], W_[Rc], gf, S, visc_);
+            if (wall == 1) {
+                // adiabatic wall: no heat flux. The face gradient of T on a skewed wall face picks up
+                // tangential components even though the ghost T equals the interior T.
+                const Real uf = 0.5 * (W_[L].u + W_[Rc].u), vf = 0.5 * (W_[L].v + W_[Rc].v);
+                Fv.rhoE = Fv.rhou * uf + Fv.rhov * vf;
+            } else if (wall == 3) {
+                // slip wall in a viscous flow: frictionless (normal stress only) and adiabatic; the face
+                // velocity is tangential, so the wall does no work
+                const Real nx = S.x / norm(S), ny = S.y / norm(S);
+                const Real fn = Fv.rhou * nx + Fv.rhov * ny;
+                Fv = {0.0, fn * nx, fn * ny, 0.0};
+            }
+            F = F - Fv;
         }
         return F;
     };
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i <= m.ni; ++i) {
             const int L = m.cell(i - 1, j), Rc = m.cell(i, j);
-            Fi_[m.iface(i, j)] = faceFlux(L, Rc, slopeI_[L], slopeI_[Rc], m.Si[m.iface(i, j)]);
+            const int f = m.iface(i, j);
+            Fi_[f] = faceFlux(L, Rc, slopeI_[L], slopeI_[Rc], m.Si[f], wallI_[f], wallVelI_[f], i == 0, wallPI_[f]);
         }
     for (int j = 0; j <= m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
             const int L = m.cell(i, j - 1), Rc = m.cell(i, j);
-            Fj_[m.jface(i, j)] = faceFlux(L, Rc, slopeJ_[L], slopeJ_[Rc], m.Sj[m.jface(i, j)]);
+            const int f = m.jface(i, j);
+            Fj_[f] = faceFlux(L, Rc, slopeJ_[L], slopeJ_[Rc], m.Sj[f], wallJ_[f], wallVelJ_[f], j == 0, wallPJ_[f]);
         }
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
             const int c = m.cell(i, j);
             Cons r = Fi_[m.iface(i + 1, j)] - Fi_[m.iface(i, j)] + Fj_[m.jface(i, j + 1)] - Fj_[m.jface(i, j)];
             if (!source_.empty()) r = r - m.volume[c] * source_[c];
+            if (opt_.bodyForce.x != 0.0 || opt_.bodyForce.y != 0.0) {
+                const Vec2 f = opt_.bodyForce;
+                const Prim& W = W_[c];
+                r = r - m.volume[c] * Cons{0.0, f.x, f.y, f.x * W.u + f.y * W.v};
+            }
             R[c] = r;
         }
 }
@@ -321,9 +386,10 @@ long FlowSolver::run(long maxIter, Real relTol, Real absTol, const std::function
     while (n < maxIter) {
         const Monitor mon = iterate();
         ++n;
-        // reference for the relative drop: first non-zero residual (a fluid at rest driven only by a
-        // moving wall starts with R_rho = 0), reset when the scheme switches to MUSCL
-        if (first <= 0.0 || (opt_.firstOrderIterations > 0 && mon.iteration == opt_.firstOrderIterations)) first = mon.residual;
+        // reference for the relative drop: largest residual so far (a fluid at rest driven by a moving
+        // wall or a body force starts with R_rho = 0 or round-off), reset when the scheme switches to MUSCL
+        if (opt_.firstOrderIterations > 0 && mon.iteration == opt_.firstOrderIterations) first = mon.residual;
+        else first = std::max(first, mon.residual);
         if (onIteration && !onIteration(mon)) break;
         if ((absTol > 0.0 && mon.residual <= absTol) || (first > 0.0 && mon.residual / first <= relTol)) break;
     }
@@ -345,7 +411,14 @@ Loads FlowSolver::loads(Vec2 refPoint) const {
             const int ci = bc::interiorCell(m, seg.side, k, 0), cg = bc::ghostCell(m, seg.side, k, 0);
             const Prim& Wi = W_[ci];
             const Prim& Wg = W_[cg];
-            const Real p = 0.5 * (Wi.p + Wg.p);
+            // the wall pressure of the flux (consistent with the residual)
+            Real p = 0.0;
+            switch (seg.side) {
+                case bc::Side::IMin: p = wallPI_[m.iface(0, k)]; break;
+                case bc::Side::IMax: p = wallPI_[m.iface(m.ni, k)]; break;
+                case bc::Side::JMin: p = wallPJ_[m.jface(k, 0)]; break;
+                case bc::Side::JMax: p = wallPJ_[m.jface(k, m.nj)]; break;
+            }
             Vec2 traction = -(p - pInf) * S;
             Real tauWall = 0.0;
             if (visc_.enabled() && seg.type == bc::Type::NoSlipWall) {
@@ -356,15 +429,7 @@ Loads FlowSolver::loads(Vec2 refPoint) const {
                 traction = traction + norm(S) * tn;
                 tauWall = dot(tn, Vec2{n.y, -n.x});
             }
-            // face centre
-            Vec2 a, b;
-            switch (seg.side) {
-                case bc::Side::IMin: a = m.node(0, k); b = m.node(0, k + 1); break;
-                case bc::Side::IMax: a = m.node(m.ni, k); b = m.node(m.ni, k + 1); break;
-                case bc::Side::JMin: a = m.node(k, 0); b = m.node(k + 1, 0); break;
-                case bc::Side::JMax: a = m.node(k, m.nj); b = m.node(k + 1, m.nj); break;
-            }
-            const Vec2 xf = 0.5 * (a + b);
+            const Vec2 xf = bc::faceCentre(m, seg.side, k);
             out.force = out.force + traction;
             out.moment += cross(xf - refPoint, traction);
             out.surface.push_back({xf, n, p, tauWall, s});
