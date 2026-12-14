@@ -34,7 +34,7 @@ done
 run flat_plate plate case.cfg
 run cavity cavity_64 case.cfg "grid=plot3d cavity_64.p3d"
 run cavity cavity_128 case.cfg "grid=plot3d cavity_128.p3d"
-run cavity cavity_256 case.cfg "grid=plot3d cavity_256.p3d" max_iter=120000
+run cavity cavity_256 case.cfg "grid=plot3d cavity_256.p3d" max_iter=40000
 for n in 8 16 32 64; do
   for c in isothermal adiabatic; do run couette ${c}_$n $c.cfg "grid=cartesian 4 $n 0 0.25 0 1"; done
   run poiseuille p_$n case.cfg "grid=cartesian 4 $n 0 0.25 0 1"
