@@ -3,6 +3,7 @@
 #include "io/config.hpp"
 #include "mesh/structured_mesh.hpp"
 #include "core/small_matrix.hpp"
+#include "flux/roe.hpp"
 #include "solver/case_setup.hpp"
 #include "solver/flow_solver.hpp"
 #include "viscous/viscous.hpp"
@@ -570,4 +571,37 @@ TEST_CASE("line-implicit smoother: same converged solution as LU-SGS, fewer iter
         }
     MESSAGE("max difference " << diff);
     CHECK(diff < 1e-9);
+}
+
+TEST_CASE("bc: characteristic pressure outlet imposes p_inf at the face") {
+    // The ghost state lies on the outgoing characteristic of the interior state (p + rho a u_n and the
+    // entropy carried out), so the face Riemann problem returns p_inf; with only p replaced in the
+    // ghost the face pressure was (p_i + p_inf) / 2.
+    const GasModel gas{1.4};
+    const auto m = mesh::cartesianMesh(4, 3, 0.0, 1.0, 0.0, 1.0);
+    bc::Conditions c;
+    c.freeStream = {1.0, 0.3, 0.0, 1.0 / 1.4};
+    c.segments = {{bc::Side::IMax, 0, -1, bc::Type::PressureOutlet}, {bc::Side::IMin, 0, -1, bc::Type::Farfield},
+                  {bc::Side::JMin, 0, -1, bc::Type::SlipWall}, {bc::Side::JMax, 0, -1, bc::Type::SlipWall}};
+    std::vector<Prim> W(m.cellCount(), Prim{1.0, 0.3, 0.0, 1.0 / 1.4});
+    const Prim Wi{1.02, 0.25, 0.04, 1.0 / 1.4 * 1.003};
+    W[m.cell(3, 1)] = Wi;
+    bc::apply(m, c, gas, W);
+    const Prim& Wg = W[m.cell(4, 1)];
+    const Real a = gas.soundSpeed(Wi);
+    CHECK(Wg.p == doctest::Approx(c.freeStream.p).epsilon(1e-15));
+    CHECK(Wg.p + Wi.rho * a * Wg.u == doctest::Approx(Wi.p + Wi.rho * a * Wi.u).epsilon(1e-14));
+    CHECK(Wg.v == doctest::Approx(Wi.v));
+    // face flux = physical flux of the ghost (boundary) state, to second order in p_i - p_inf
+    const Vec2 S = m.Si[m.iface(4, 1)];
+    const Cons F = flux::roeFlux(Wi, Wg, S, gas, flux::RoeOptions{});
+    const Cons Fb = flux::physicalFlux(Wg, S, gas);
+    const Real dp = std::fabs(Wi.p - Wg.p);
+    CHECK(std::fabs(F.rhou - Fb.rhou) < 50.0 * dp * dp);
+    CHECK(std::fabs(F.rho - Fb.rho) < 50.0 * dp * dp);
+    // supersonic outflow: everything extrapolated
+    W[m.cell(3, 1)] = Prim{1.0, 1.5, 0.0, 1.0 / 1.4};
+    bc::apply(m, c, gas, W);
+    CHECK(W[m.cell(4, 1)].p == doctest::Approx(1.0 / 1.4));
+    CHECK(W[m.cell(4, 1)].u == doctest::Approx(1.5));
 }

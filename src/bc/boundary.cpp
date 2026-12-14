@@ -214,11 +214,23 @@ void apply(const StructuredMesh& m, const Conditions& c, const GasModel& gas, st
                     case Type::SupersonicInflow: Wg = c.freeStream; break;
                     case Type::Extrapolation: Wg = W[interiorCell(m, seg.side, k, 0)]; break;
                     case Type::PressureOutlet: {
-                        // A far-field (Riemann) condition would pull a boundary layer leaving the domain
-                        // towards free-stream velocity; fixing only p leaves the velocity profile free.
-                        Wg = W[interiorCell(m, seg.side, k, 0)];
-                        const Real qOut = -(Wg.u * n.x + Wg.v * n.y);
-                        if (qOut < gas.soundSpeed(Wg)) Wg.p = c.freeStream.p;  // supersonic: extrapolate all
+                        // Characteristic subsonic outflow (Blazek, Computational Fluid Dynamics, Sec. 8.4):
+                        // p_b = p_inf; the outgoing acoustic invariant p + rho a u_n and the entropy are
+                        // carried from the interior, the tangential velocity is extrapolated:
+                        //   u_n,b = u_n,i + (p_i - p_b) / (rho_i a_i),   rho_b = rho_i + (p_b - p_i) / a_i^2.
+                        // The face Riemann problem then returns p_b. Setting only p in the ghost (velocity
+                        // extrapolated) left the face pressure at (p_i + p_inf) / 2 and a spurious acoustic
+                        // mass flux ~ (p_i - p_inf) / 2a through the outlet.
+                        const Prim& W0 = W[interiorCell(m, seg.side, k, 0)];
+                        const Vec2 nOut = -n;
+                        const Real a = gas.soundSpeed(W0);
+                        if (W0.u * nOut.x + W0.v * nOut.y >= a) {  // supersonic: extrapolate all
+                            Wg = W0;
+                            break;
+                        }
+                        const Real pb = c.freeStream.p;
+                        const Real dun = (W0.p - pb) / (W0.rho * a);
+                        Wg = {W0.rho + (pb - W0.p) / (a * a), W0.u + dun * nOut.x, W0.v + dun * nOut.y, pb};
                         break;
                     }
                     case Type::Symmetry: {

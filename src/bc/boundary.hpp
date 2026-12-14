@@ -21,7 +21,7 @@ enum class Type {
     Farfield,          // characteristic (Riemann-invariant) far field, sub- and supersonic
     SupersonicInflow,  // all ghost states = free stream
     Extrapolation,     // zero gradient (supersonic outflow)
-    PressureOutlet,    // subsonic outflow: static pressure = free stream, rho and velocity extrapolated
+    PressureOutlet,    // subsonic outflow: face pressure = free stream (characteristic: outgoing invariant and entropy from inside)
     SlipWall,          // inviscid wall: normal velocity mirrored, pressure extrapolated (curved walls)
     Symmetry,          // symmetry plane: mirror image of the interior state
     NoSlipWall,        // viscous wall, optional wall velocity, adiabatic or isothermal
