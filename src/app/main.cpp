@@ -35,6 +35,7 @@ int main(int argc, char** argv) {
         const bool hasWalls = !s.loads(c.momentPoint).surface.empty();
         std::printf("grid %d x %d cells, mach %.4g, alpha %.4g, %s\n", s.mesh().ni, s.mesh().nj, c.mach, c.alphaDeg,
                     s.viscousModel().enabled() ? "laminar Navier-Stokes" : "Euler");
+        if (s.multigridLevels() > 1) std::printf("multigrid: %d levels\n", s.multigridLevels());
         const auto t0 = std::chrono::steady_clock::now();
         long lastIter = 0;
         Real lastRes = 0.0;

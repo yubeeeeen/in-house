@@ -350,3 +350,91 @@ TEST_CASE("config: periodic channel, body force, rotating wall") {
     CHECK(seg.wallTemperature == doctest::Approx(1.1));
     CHECK(cfg.unusedKeys().empty());
 }
+
+TEST_CASE("multigrid: coarse meshes and boundary ranges") {
+    CHECK(mesh::coarseningFactor(8) == 2);
+    CHECK(mesh::coarseningFactor(4) == 2);
+    CHECK(mesh::coarseningFactor(2) == 1);  // a channel 2 cells wide is not coarsened further
+    CHECK(mesh::coarseningFactor(7) == 1);
+    const auto m = distortedMesh(12, 0.2);
+    const auto c = mesh::coarsen(m, 2, 2);
+    REQUIRE(c.ni == 6);
+    REQUIRE(c.nj == 6);
+    CHECK(c.node(3, 4).x == m.node(6, 8).x);
+    CHECK(c.node(3, 4).y == m.node(6, 8).y);
+    CHECK(total(c) == doctest::Approx(total(m)).epsilon(1e-12));  // straight outer edges
+    const auto s = mesh::coarsen(m, 1, 2);  // semi-coarsening in j
+    CHECK(s.ni == 12);
+    CHECK(s.nj == 6);
+    CHECK_THROWS(mesh::coarsen(mesh::cartesianMesh(5, 4, 0, 1, 0, 1), 2, 2));
+
+    bc::Conditions b;
+    b.segments = {{bc::Side::JMin, 0, 24, bc::Type::Symmetry}, {bc::Side::JMin, 24, -1, bc::Type::NoSlipWall},
+                  {bc::Side::IMin, 0, 6, bc::Type::Farfield}, {bc::Side::IMin, 6, -1, bc::Type::Farfield}};
+    const auto bc2 = bc::coarsen(b, 2, 1);  // j-side ranges halve with fi, i-side ranges with fj
+    CHECK(bc2.segments[0].end == 12);
+    CHECK(bc2.segments[1].begin == 12);
+    CHECK(bc2.segments[1].end == -1);
+    CHECK(bc2.segments[2].end == 6);
+    CHECK(bc::canCoarsen(b, 2, 2));
+    b.segments[2].end = 5;
+    b.segments[3].begin = 5;
+    CHECK_FALSE(bc::canCoarsen(b, 2, 2));
+    CHECK(bc::canCoarsen(b, 2, 1));
+}
+
+TEST_CASE("multigrid: uniform flow stays exact (forcing vanishes)") {
+    const Prim inf{1.0, 0.6, 0.2, 1.0 / 1.4};
+    bc::Conditions c;
+    c.freeStream = inf;
+    for (bc::Side s : {bc::Side::IMin, bc::Side::IMax, bc::Side::JMin, bc::Side::JMax})
+        c.segments.push_back({s, 0, -1, bc::Type::Farfield});
+    viscous::Model v;
+    v.muRef = 0.01;
+    solver::Options o;
+    o.multigridLevels = 3;
+    solver::FlowSolver s(distortedMesh(16, 0.25), c, GasModel{1.4}, v, o);
+    CHECK(s.multigridLevels() == 3);
+    s.initialize(inf);
+    for (int k = 0; k < 5; ++k) s.iterate();
+    CHECK(s.computeResidual() < 1e-13);
+}
+
+TEST_CASE("multigrid: converges to the single-grid solution, in far fewer cycles") {
+    // FAS: the coarse levels only accelerate; the converged state is the fine-grid discrete solution.
+    // Open domain (far field fixes the state level; in a closed box the total mass is a free parameter
+    // that pseudo-time drift sets differently). Viscous flow over an isothermal wall, distorted grid.
+    auto solve = [](int levels, long& iterations) {
+        bc::Conditions c;
+        c.freeStream = {1.0, 0.3, 0.0, 1.0 / 1.4};
+        c.segments = {{bc::Side::JMin, 0, -1, bc::Type::NoSlipWall, {}, 1.0},
+                      {bc::Side::IMin, 0, -1, bc::Type::Farfield},
+                      {bc::Side::IMax, 0, -1, bc::Type::Farfield},
+                      {bc::Side::JMax, 0, -1, bc::Type::Farfield}};
+        viscous::Model v;
+        v.muRef = 0.3 / 50.0;
+        solver::Options o;
+        o.cfl = 50;
+        o.recon.limiter = reconstruction::Limiter::None;
+        o.multigridLevels = levels;
+        auto s = std::make_unique<solver::FlowSolver>(distortedMesh(16, 0.1), c, GasModel{1.4}, v, o);
+        s->initialize(c.freeStream);
+        iterations = s->run(20000, 1e-11);
+        return s;
+    };
+    long nSingle = 0, nMulti = 0;
+    const auto a = solve(1, nSingle);
+    const auto b = solve(3, nMulti);
+    MESSAGE("16 x 16: single grid " << nSingle << ", multigrid " << nMulti << " iterations");
+    CHECK(nMulti * 2 < nSingle);
+    Real diff = 0.0;
+    for (int j = 0; j < 16; ++j)
+        for (int i = 0; i < 16; ++i) {
+            const int c = a->mesh().cell(i, j);
+            diff = std::max({diff, std::fabs(a->primitive()[c].u - b->primitive()[c].u),
+                             std::fabs(a->primitive()[c].v - b->primitive()[c].v),
+                             std::fabs(a->primitive()[c].p - b->primitive()[c].p)});
+        }
+    MESSAGE("max difference " << diff);
+    CHECK(diff < 1e-9);
+}

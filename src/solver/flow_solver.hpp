@@ -12,6 +12,14 @@
 //
 // Pseudo-time: local time step; explicit 4-stage RK (Jameson coefficients) or matrix-free LU-SGS
 // with a first-order Rusanov-type Jacobian plus a viscous spectral radius.
+//
+// Multigrid (FAS, Jameson 1983): optional coarse levels from every other grid line (semi-coarsening
+// in a direction with an odd or small cell count), first-order
+// residual, the same smoother. One iteration = one V- or W-cycle:
+//   smooth on level l; restrict U (volume average) and R (sum of the children);
+//   coarse forcing P = sum R_fine - R_coarse(U_coarse), so the coarse problem R_coarse + P = 0 is
+//   driven by the fine residual; cycle on level l + 1 (twice for W); prolong the coarse correction
+//   U_coarse - U_coarse,0 bilinearly; optional post-smoothing.
 #pragma once
 
 #include "bc/boundary.hpp"
@@ -22,6 +30,7 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace cfd2d::solver {
@@ -39,6 +48,10 @@ struct Options {
     Real lusgsOmega = 1.0;    // spectral-radius over-relaxation (>= 1)
     long firstOrderIterations = 0;  // run first order for this many iterations, then MUSCL
     Vec2 bodyForce{};  // uniform force per unit volume (e.g. a mean pressure gradient -dp/dx), work f.u in energy
+    int multigridLevels = 1;  // 1: single grid; levels are dropped where the grid or bc ranges cannot be halved
+    int multigridCycle = 1;   // coarse-level visits per cycle: 1 = V, 2 = W
+    int multigridPostSmooth = 0;  // smoothing steps after the coarse-grid correction
+    Real multigridDamping = 0.7;  // factor on the prolonged coarse-grid correction (< 1: robust with shocks)
 };
 
 // Residual history entry.
@@ -98,6 +111,7 @@ public:
     long iteration() const { return iter_; }
     Options& options() { return opt_; }
     long residualEvaluations() const { return evals_; }
+    int multigridLevels() const { return coarse_ ? 1 + coarse_->multigridLevels() : 1; }
 
 private:
     void residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool firstOrder);
@@ -105,6 +119,10 @@ private:
     void computeGradients();
     void localTimeStep(Real cfl);
     int lusgs();
+    int smooth(Real cfl, bool firstOrder, Real* residualBefore);  // one RK or LU-SGS step
+    int cycle(Real cfl, bool firstOrder, Real* residualBefore);   // multigrid cycle from this level down
+    void restrictToCoarse(bool firstOrder);
+    int prolongCorrection();
     Real rms(const std::vector<Cons>& R) const;
     Vec2 cellDirection(int i, int j, int dir) const;  // unit normal of the cell's i (dir 0) or j (dir 1) line
 
@@ -115,6 +133,10 @@ private:
     Options opt_;
 
     std::vector<Cons> U_, U0_, R_, dU_, source_;
+    std::vector<Cons> forcing_;   // multigrid forcing P of a coarse level (added to R), empty on the finest
+    std::vector<Cons> Urestricted_;  // multigrid: U of a coarse level right after restriction
+    std::unique_ptr<FlowSolver> coarse_;
+    int fi_ = 1, fj_ = 1;  // coarsening factors to coarse_ (2, or 1 for semi-coarsening)
     std::vector<Prim> W_;
     std::vector<reconstruction::Vec4> slopeI_, slopeJ_;
     std::vector<viscous::Gradient> grad_;

@@ -36,6 +36,10 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `cfl`, `cfl_start`, `cfl_ramp` | 50 (rk4: 1.0), min(cfl,1), 100 | CFL을 `cfl_start`에서 `cfl_ramp` 반복 동안 선형으로 올림 |
 | `omega` | 1.0 | LU-SGS 분광 반경 이완 계수 |
 | `first_order_iter` | 0 | 처음 이 횟수만큼 1차로 계산한 뒤 MUSCL |
+| `multigrid` | 1 | FAS 다중격자 단계 수 (1 = 단일 격자). 성긴 격자는 격자선을 하나 건너 하나씩(셀 수가 홀수이거나 2인 방향은 그대로: semi-coarsening), 1차 잔차, 같은 평활기. 경계 구간 경계가 나누어떨어지지 않으면 그 단계부터 생략. 반복 1회 = 사이클 1회 |
+| `mg_cycle` | w | `v` / `w` |
+| `mg_damping` | 0.7 | 보간한 성긴 격자 보정에 곱하는 계수. 1이면 부드러운 유동에서 더 빠르지만 충격파 케이스(쐐기, 천음속 NACA)에서 리미터 진동으로 정체 |
+| `mg_post_smooth` | 0 | 보정 뒤 평활 횟수 |
 | `max_iter`, `tol`, `abs_tol` | 1000, 1e-8, 0 | 밀도 잔차 RMS가 지금까지의 최댓값의 `tol`배 이하이거나 `abs_tol` 이하가 되면 종료 (정지 유체에서 시작하면 첫 잔차가 0 또는 반올림 수준이라 최댓값 기준) |
 | `initial` | freestream | `freestream` / `rest` (정지 유체) |
 | `moment_x`, `moment_y` | 0.25, 0 | 모멘트 기준점 |

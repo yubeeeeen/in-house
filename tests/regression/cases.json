@@ -398,5 +398,47 @@
       ]
     ],
     "about": "solver: cylinder M = 0.1 with the Rieper low-Mach Roe fix, 32x32, 400 iterations"
+  },
+  "taylor_couette_multigrid": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/taylor_couette.cfg",
+    "set": [
+      "multigrid=4",
+      "mg_damping=1"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual",
+      "cl",
+      "cd"
+    ],
+    "probes": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        3
+      ],
+      [
+        17,
+        7
+      ]
+    ],
+    "about": "solver: Taylor-Couette as taylor_couette, 4-level W-cycle multigrid (semi-coarsening in j), converged"
+  },
+  "naca0012_transonic_multigrid": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/naca0012_transonic.cfg",
+    "set": [
+      "multigrid=3",
+      "mg_damping=0.7",
+      "max_iter=100"
+    ],
+    "rtol": 1e-07,
+    "about": "solver: NACA 0012 transonic as naca0012_transonic, 3-level W-cycle with damped correction, 100 cycles"
   }
 }

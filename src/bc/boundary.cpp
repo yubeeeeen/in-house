@@ -98,6 +98,29 @@ int ghostCell(const StructuredMesh& m, Side s, int k, int layer) {
     return -1;
 }
 
+namespace {
+int sideFactor(Side s, int fi, int fj) { return (s == Side::IMin || s == Side::IMax) ? fj : fi; }
+}  // namespace
+
+bool canCoarsen(const Conditions& c, int fi, int fj) {
+    for (const auto& seg : c.segments) {
+        const int f = sideFactor(seg.side, fi, fj);
+        if (seg.begin % f != 0 || (seg.end >= 0 && seg.end % f != 0)) return false;
+    }
+    return true;
+}
+
+Conditions coarsen(const Conditions& c, int fi, int fj) {
+    if (!canCoarsen(c, fi, fj)) throw std::runtime_error("bc: cannot coarsen (segment boundaries not divisible)");
+    Conditions out = c;
+    for (auto& seg : out.segments) {
+        const int f = sideFactor(seg.side, fi, fj);
+        seg.begin /= f;
+        if (seg.end >= 0) seg.end /= f;
+    }
+    return out;
+}
+
 void validate(const StructuredMesh& m, const Conditions& c) {
     for (Side s : {Side::IMin, Side::IMax, Side::JMin, Side::JMax}) {
         std::vector<int> count(sideLength(m, s), 0);

@@ -111,6 +111,13 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.cflRampIterations = static_cast<int>(cfg.getInt("cfl_ramp", 100));
     o.lusgsOmega = cfg.getReal("omega", 1.0);
     o.firstOrderIterations = cfg.getInt("first_order_iter", 0);
+    o.multigridLevels = static_cast<int>(cfg.getInt("multigrid", 1));
+    if (o.multigridLevels < 1) throw std::runtime_error("config: multigrid = number of levels >= 1");
+    const std::string cyc = cfg.get("mg_cycle", "w");
+    if (cyc != "v" && cyc != "w") throw std::runtime_error("config: mg_cycle = v | w");
+    o.multigridCycle = cyc == "v" ? 1 : 2;
+    o.multigridPostSmooth = static_cast<int>(cfg.getInt("mg_post_smooth", 0));
+    o.multigridDamping = cfg.getReal("mg_damping", 0.7);
     if (cfg.has("body_force")) {
         const auto f = io::splitWords(cfg.get("body_force", ""));
         if (f.size() != 2) throw std::runtime_error("config: body_force = FX FY");

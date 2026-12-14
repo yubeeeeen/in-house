@@ -73,6 +73,15 @@ FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel g
             (iSide ? wallVelI_ : wallVelJ_)[f] = uw;
         }
     }
+    fi_ = mesh::coarseningFactor(mesh_.ni);
+    fj_ = mesh::coarseningFactor(mesh_.nj);
+    if (opt_.multigridLevels > 1 && fi_ * fj_ > 1 && bc::canCoarsen(bcs_, fi_, fj_)) {
+        Options co = opt_;
+        co.muscl = false;  // coarse levels: first-order residual
+        co.firstOrderIterations = 0;
+        co.multigridLevels = opt_.multigridLevels - 1;
+        coarse_ = std::make_unique<FlowSolver>(mesh::coarsen(mesh_, fi_, fj_), bc::coarsen(bcs_, fi_, fj_), gas_, visc, co);
+    }
 }
 
 void FlowSolver::initialize(const Prim& W) {
@@ -231,6 +240,7 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
                 const Prim& W = W_[c];
                 r = r - m.volume[c] * Cons{0.0, f.x, f.y, f.x * W.u + f.y * W.v};
             }
+            if (!forcing_.empty()) r = r + forcing_[c];
             R[c] = r;
         }
 }
@@ -340,6 +350,99 @@ int FlowSolver::lusgs() {
     return bad;
 }
 
+int FlowSolver::smooth(Real cfl, bool firstOrder, Real* residualBefore) {
+    residual(U_, R_, firstOrder);
+    if (residualBefore) *residualBefore = rms(R_);
+    localTimeStep(cfl);
+    if (opt_.integrator == Integrator::LUSGS) return lusgs();
+    static const Real alpha[4] = {0.25, 1.0 / 3.0, 0.5, 1.0};
+    int rejected = 0;
+    U0_ = U_;
+    for (int stage = 0; stage < 4; ++stage) {
+        if (stage > 0) residual(U_, R_, firstOrder);
+        for (int j = 0; j < mesh_.nj; ++j)
+            for (int i = 0; i < mesh_.ni; ++i) {
+                const int c = mesh_.cell(i, j);
+                Cons next = U0_[c] - (alpha[stage] * dt_[c] / mesh_.volume[c]) * R_[c];
+                if (!(next.rho > 0.0 && gas_.toPrimitive(next).p > 0.0)) {
+                    ++rejected;
+                    next = U_[c];
+                }
+                U_[c] = next;
+            }
+    }
+    return rejected;
+}
+
+void FlowSolver::restrictToCoarse(bool firstOrder) {
+    residual(U_, R_, firstOrder);  // fine residual (incl. this level's forcing) at the smoothed state
+    FlowSolver& C = *coarse_;
+    const auto& m = mesh_;
+    const auto& mc = C.mesh_;
+    C.bcs_.vortex = bcs_.vortex;
+    C.forcing_.clear();
+    std::vector<Cons> Rsum(mc.cellCount(), Cons{});
+    for (int J = 0; J < mc.nj; ++J)
+        for (int I = 0; I < mc.ni; ++I) {
+            Cons us{}, rs{};
+            Real vs = 0.0;
+            for (int b = 0; b < fj_; ++b)
+                for (int a = 0; a < fi_; ++a) {
+                    const int f = m.cell(fi_ * I + a, fj_ * J + b);
+                    us = us + m.volume[f] * U_[f];
+                    rs = rs + R_[f];
+                    vs += m.volume[f];
+                }
+            const int c = mc.cell(I, J);
+            C.U_[c] = (1.0 / vs) * us;
+            Rsum[c] = rs;
+        }
+    C.residual(C.U_, C.R_, true);
+    C.forcing_.assign(mc.cellCount(), Cons{});
+    for (int J = 0; J < mc.nj; ++J)
+        for (int I = 0; I < mc.ni; ++I) {
+            const int c = mc.cell(I, J);
+            C.forcing_[c] = Rsum[c] - C.R_[c];
+        }
+    C.Urestricted_ = C.U_;
+}
+
+int FlowSolver::prolongCorrection() {
+    const FlowSolver& C = *coarse_;
+    const auto& m = mesh_;
+    const auto& mc = C.mesh_;
+    auto corr = [&](int I, int J) {
+        if (mc.periodicI) I = (I + mc.ni) % mc.ni;
+        else I = std::clamp(I, 0, mc.ni - 1);
+        J = std::clamp(J, 0, mc.nj - 1);
+        const int c = mc.cell(I, J);
+        return C.U_[c] - C.Urestricted_[c];
+    };
+    int bad = 0;
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            // bilinear in index space: per coarsened direction 3/4 own coarse cell, 1/4 the nearer neighbour
+            const int I = i / fi_, J = j / fj_;
+            const int a = fi_ == 1 ? 0 : (i % 2 == 0 ? -1 : 1), b = fj_ == 1 ? 0 : (j % 2 == 0 ? -1 : 1);
+            const Real wi = fi_ == 1 ? 1.0 : 0.75, wj = fj_ == 1 ? 1.0 : 0.75;
+            const Cons d = (wi * wj) * corr(I, J) + ((1.0 - wi) * wj) * corr(I + a, J) + (wi * (1.0 - wj)) * corr(I, J + b) +
+                           ((1.0 - wi) * (1.0 - wj)) * corr(I + a, J + b);
+            if (!positiveUpdate(U_[m.cell(i, j)], opt_.multigridDamping * d, gas_)) ++bad;
+        }
+    return bad;
+}
+
+int FlowSolver::cycle(Real cfl, bool firstOrder, Real* residualBefore) {
+    int bad = smooth(cfl, firstOrder, residualBefore);
+    if (residualBefore && !std::isfinite(*residualBefore)) return bad;
+    if (!coarse_) return bad;
+    restrictToCoarse(firstOrder);
+    for (int k = 0; k < std::max(1, opt_.multigridCycle); ++k) bad += coarse_->cycle(cfl, true, nullptr);
+    bad += prolongCorrection();
+    for (int k = 0; k < opt_.multigridPostSmooth; ++k) bad += smooth(cfl, firstOrder, nullptr);
+    return bad;
+}
+
 Monitor FlowSolver::iterate() {
     const bool firstOrder = iter_ < opt_.firstOrderIterations;
     if (bcs_.vortex.enabled && iter_ > 0) {
@@ -353,29 +456,8 @@ Monitor FlowSolver::iterate() {
     const Real cfl = opt_.cflStart + (opt_.cfl - opt_.cflStart) * ramp;
     Monitor mon;
     mon.iteration = iter_;
-    residual(U_, R_, firstOrder);
-    mon.residual = rms(R_);
+    mon.rejected = cycle(cfl, firstOrder, &mon.residual);
     if (!std::isfinite(mon.residual)) throw std::runtime_error("solver: residual is not finite (diverged)");
-    localTimeStep(cfl);
-    if (opt_.integrator == Integrator::LUSGS) {
-        mon.rejected = lusgs();
-    } else {
-        static const Real alpha[4] = {0.25, 1.0 / 3.0, 0.5, 1.0};
-        U0_ = U_;
-        for (int stage = 0; stage < 4; ++stage) {
-            if (stage > 0) residual(U_, R_, firstOrder);
-            for (int j = 0; j < mesh_.nj; ++j)
-                for (int i = 0; i < mesh_.ni; ++i) {
-                    const int c = mesh_.cell(i, j);
-                    Cons next = U0_[c] - (alpha[stage] * dt_[c] / mesh_.volume[c]) * R_[c];
-                    if (!(next.rho > 0.0 && gas_.toPrimitive(next).p > 0.0)) {
-                        ++mon.rejected;
-                        next = U_[c];
-                    }
-                    U_[c] = next;
-                }
-        }
-    }
     ++iter_;
     return mon;
 }

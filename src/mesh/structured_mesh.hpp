@@ -58,6 +58,12 @@ StructuredMesh cartesianMesh(int ni, int nj, Real x0, Real x1, Real y0, Real y1,
 StructuredMesh readPlot3d(const std::string& path);
 void writePlot3d(const std::string& path, const StructuredMesh& m);
 
+// Multigrid: the mesh of every fi-th i-line and fj-th j-line (fi, fj = 1 or 2; each coarse cell the union
+// of fi x fj fine cells, straight edges). coarseningFactor: 2 if n is even and n >= 4, else 1
+// (semi-coarsening of thin channels).
+int coarseningFactor(int n);
+StructuredMesh coarsen(const StructuredMesh& m, int fi, int fj);
+
 // Geometric node distribution on [0, 1] with n intervals and last/first interval ratio `ratio`.
 std::vector<Real> stretchedDistribution(int n, Real ratio);
 

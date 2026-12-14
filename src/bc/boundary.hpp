@@ -85,6 +85,11 @@ int ghostCell(const mesh::StructuredMesh& m, Side s, int k, int layer);
 // Check that every boundary face is covered exactly once; throws std::runtime_error otherwise.
 void validate(const mesh::StructuredMesh& m, const Conditions& c);
 
+// Multigrid: the conditions of mesh::coarsen(m, fi, fj): face ranges on the i-sides divided by fj, on
+// the j-sides by fi. canCoarsen: every segment boundary is divisible.
+bool canCoarsen(const Conditions& c, int fi, int fj);
+Conditions coarsen(const Conditions& c, int fi, int fj);
+
 // Fill the ghost cells of W (primitive states, size m.cellCount()) from the interior cells.
 void apply(const mesh::StructuredMesh& m, const Conditions& c, const GasModel& gas, std::vector<Prim>& W);
 

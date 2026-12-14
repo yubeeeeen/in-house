@@ -179,4 +179,17 @@ void writePlot3d(const std::string& path, const StructuredMesh& m) {
     for (const auto& p : m.nodes) out << p.y << "\n";
 }
 
+int coarseningFactor(int n) { return (n % 2 == 0 && n >= 4) ? 2 : 1; }
+
+StructuredMesh coarsen(const StructuredMesh& m, int fi, int fj) {
+    if ((fi != 1 && fi != 2) || (fj != 1 && fj != 2) || m.ni % fi != 0 || m.nj % fj != 0)
+        throw std::runtime_error("mesh: cannot coarsen (factors 1 or 2 dividing the cell counts)");
+    const int ni = m.ni / fi, nj = m.nj / fj;
+    std::vector<Vec2> nodes;
+    nodes.reserve((ni + 1) * (nj + 1));
+    for (int j = 0; j <= nj; ++j)
+        for (int i = 0; i <= ni; ++i) nodes.push_back(m.node(fi * i, fj * j));
+    return buildMesh(ni, nj, std::move(nodes), m.periodicI);
+}
+
 }  // namespace cfd2d::mesh
