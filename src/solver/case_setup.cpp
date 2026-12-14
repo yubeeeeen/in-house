@@ -104,9 +104,10 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.roe.entropyFixFactor = cfg.getReal("entropy_fix", o.roe.entropyFixFactor);
     o.roe.lowMachFix = cfg.getBool("low_mach_fix", false);
     const std::string integ = cfg.get("integrator", "lusgs");
-    if (integ != "lusgs" && integ != "rk4") throw std::runtime_error("config: integrator = lusgs | rk4");
-    o.integrator = integ == "lusgs" ? Integrator::LUSGS : Integrator::RK4;
-    o.cfl = cfg.getReal("cfl", o.integrator == Integrator::LUSGS ? 50.0 : 1.0);
+    if (integ != "lusgs" && integ != "rk4" && integ != "line")
+        throw std::runtime_error("config: integrator = lusgs | line | rk4");
+    o.integrator = integ == "lusgs" ? Integrator::LUSGS : integ == "line" ? Integrator::LineImplicit : Integrator::RK4;
+    o.cfl = cfg.getReal("cfl", o.integrator == Integrator::RK4 ? 1.0 : 50.0);
     o.cflStart = cfg.getReal("cfl_start", std::min(o.cfl, 1.0));
     o.cflRampIterations = static_cast<int>(cfg.getInt("cfl_ramp", 100));
     o.lusgsOmega = cfg.getReal("omega", 1.0);

@@ -11,7 +11,8 @@
 // viscous heat flux is zero, and slip walls are frictionless.
 //
 // Pseudo-time: local time step; explicit 4-stage RK (Jameson coefficients) or matrix-free LU-SGS
-// with a first-order Rusanov-type Jacobian plus a viscous spectral radius.
+// with a first-order Rusanov-type Jacobian plus a viscous spectral radius, or its line-implicit variant
+// (block-tridiagonal solves along j-lines, symmetric Gauss-Seidel across them).
 //
 // Multigrid (FAS, Jameson 1983): optional coarse levels from every other grid line (semi-coarsening
 // in a direction with an odd or small cell count), first-order
@@ -35,7 +36,7 @@
 
 namespace cfd2d::solver {
 
-enum class Integrator { RK4, LUSGS };
+enum class Integrator { RK4, LUSGS, LineImplicit };  // LineImplicit: LU-SGS with implicit j-lines
 
 struct Options {
     bool muscl = true;                     // false: first-order (piecewise constant)
@@ -124,7 +125,7 @@ private:
     void primitivesAndGhosts(const std::vector<Cons>& U);
     void computeGradients();
     void localTimeStep(Real cfl);
-    int lusgs();
+    int lusgs(bool lineImplicit);
     int smooth(Real cfl, bool firstOrder, Real* residualBefore);  // one RK or LU-SGS step
     int cycle(Real cfl, bool firstOrder, Real* residualBefore);   // multigrid cycle from this level down
     void restrictToCoarse(bool firstOrder);
@@ -152,6 +153,7 @@ private:
     std::vector<Real> wallPI_, wallPJ_;   // wall pressure of the last residual evaluation (for loads)
     std::vector<Real> dt_, diag_;
     std::vector<std::array<Real, 4>> lambda_, lambdaV_;
+    std::vector<std::array<std::array<Real, 4>, 4>> lineLower_, lineDiag_, lineUpper_;  // line-implicit factors
     bool closed_ = false;
     Real massTarget_ = 0.0;  // total mass of the initial state (closed domains)
     long iter_ = 0;

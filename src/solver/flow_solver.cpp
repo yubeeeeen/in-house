@@ -1,5 +1,7 @@
 #include "solver/flow_solver.hpp"
 
+#include "core/small_matrix.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -293,7 +295,7 @@ void FlowSolver::localTimeStep(Real cfl) {
         }
 }
 
-int FlowSolver::lusgs() {
+int FlowSolver::lusgs(bool lineImplicit) {
     const auto& m = mesh_;
     const Real omega = opt_.lusgsOmega;
     const Real visFactor = std::max(4.0 / 3.0, gas_.gamma / visc_.prandtl);
@@ -333,26 +335,83 @@ int FlowSolver::lusgs() {
         return 0.5 * (dF - (omega * lambda_[c][k]) * dU_[nb]) - lambdaV_[c][k] * dU_[nb];
     };
     std::fill(dU_.begin(), dU_.end(), Cons{});
-    for (int j = 0; j < m.nj; ++j)
+    if (!lineImplicit) {
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) {
+                const int c = m.cell(i, j);
+                Cons rhs = -1.0 * R_[c];
+                for (int k : {0, 2}) {
+                    if (!m.interior(i + di[k], j + dj[k])) continue;
+                    rhs = rhs - offDiagonal(c, k, m.cell(i + di[k], j + dj[k]), area(i, j, k));
+                }
+                dU_[c] = (1.0 / diag_[c]) * rhs;
+            }
+        for (int j = m.nj - 1; j >= 0; --j)
+            for (int i = m.ni - 1; i >= 0; --i) {
+                const int c = m.cell(i, j);
+                Cons corr{};
+                for (int k : {1, 3}) {
+                    if (!m.interior(i + di[k], j + dj[k])) continue;
+                    corr = corr + offDiagonal(c, k, m.cell(i + di[k], j + dj[k]), area(i, j, k));
+                }
+                dU_[c] = dU_[c] - (1.0 / diag_[c]) * corr;
+            }
+    } else {
+        // Line-implicit symmetric Gauss-Seidel: the j-lines (wall-normal on the usual grids) are solved
+        // as block-tridiagonal systems with the same first-order Jacobian, linearized:
+        //   block of neighbour nb through face k = 1/2 (A(U_nb) S_k - omega lambda_k I) - lambdaV_k I,
+        // the i-neighbours enter matrix-free as in LU-SGS: forward sweep (D_line + L) dU* = -R, backward
+        // sweep (D_line + U) dU = D_line dU*.
+        // The factors of every line are kept from the forward sweep for the backward sweep.
+        const int n = m.nj;
+        lineLower_.resize(static_cast<size_t>(m.ni) * n);
+        lineDiag_.resize(lineLower_.size());
+        lineUpper_.resize(lineLower_.size());
+        std::vector<Mat4> lower(n), diagB(n), upper(n);
+        std::vector<Vec4> rhs(n);
+        auto toVec = [](const Cons& a) { return Vec4{a.rho, a.rhou, a.rhov, a.rhoE}; };
+        auto toCons = [](const Vec4& a) { return Cons{a[0], a[1], a[2], a[3]}; };
         for (int i = 0; i < m.ni; ++i) {
-            const int c = m.cell(i, j);
-            Cons rhs = -1.0 * R_[c];
-            for (int k : {0, 2}) {
-                if (!m.interior(i + di[k], j + dj[k])) continue;
-                rhs = rhs - offDiagonal(c, k, m.cell(i + di[k], j + dj[k]), area(i, j, k));
+            for (int j = 0; j < n; ++j) {
+                const int c = m.cell(i, j);
+                diagB[j] = identity4(diag_[c]);
+                for (int k : {2, 3}) {
+                    if (!m.interior(i, j + dj[k])) continue;
+                    const int nb = m.cell(i, j + dj[k]);
+                    Mat4 b = flux::fluxJacobian(gas_.toPrimitive(U_[nb]), area(i, j, k), gas_);
+                    for (int r = 0; r < 4; ++r) {
+                        for (int q = 0; q < 4; ++q) b[r][q] *= 0.5;
+                        b[r][r] -= 0.5 * omega * lambda_[c][k] + lambdaV_[c][k];
+                    }
+                    (k == 2 ? lower : upper)[j] = b;
+                }
             }
-            dU_[c] = (1.0 / diag_[c]) * rhs;
-        }
-    for (int j = m.nj - 1; j >= 0; --j)
-        for (int i = m.ni - 1; i >= 0; --i) {
-            const int c = m.cell(i, j);
-            Cons corr{};
-            for (int k : {1, 3}) {
-                if (!m.interior(i + di[k], j + dj[k])) continue;
-                corr = corr + offDiagonal(c, k, m.cell(i + di[k], j + dj[k]), area(i, j, k));
+            factorBlockTridiagonal(lower, diagB, upper);
+            for (int j = 0; j < n; ++j) {
+                const int c = m.cell(i, j);
+                Cons r = -1.0 * R_[c];
+                if (m.interior(i - 1, j)) r = r - offDiagonal(c, 0, m.cell(i - 1, j), area(i, j, 0));
+                rhs[j] = toVec(r);
             }
-            dU_[c] = dU_[c] - (1.0 / diag_[c]) * corr;
+            solveFactoredBlockTridiagonal(lower, diagB, upper, rhs);
+            for (int j = 0; j < n; ++j) {
+                dU_[m.cell(i, j)] = toCons(rhs[j]);
+                lineLower_[i * n + j] = lower[j];
+                lineDiag_[i * n + j] = diagB[j];
+                lineUpper_[i * n + j] = upper[j];
+            }
         }
+        for (int i = m.ni - 2; i >= 0; --i) {  // last line: dU = dU*
+            for (int j = 0; j < n; ++j) {
+                rhs[j] = toVec(offDiagonal(m.cell(i, j), 1, m.cell(i + 1, j), area(i, j, 1)));
+                lower[j] = lineLower_[i * n + j];
+                diagB[j] = lineDiag_[i * n + j];
+                upper[j] = lineUpper_[i * n + j];
+            }
+            solveFactoredBlockTridiagonal(lower, diagB, upper, rhs);
+            for (int j = 0; j < n; ++j) dU_[m.cell(i, j)] = dU_[m.cell(i, j)] - toCons(rhs[j]);
+        }
+    }
     int bad = 0;
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
@@ -366,7 +425,8 @@ int FlowSolver::smooth(Real cfl, bool firstOrder, Real* residualBefore) {
     residual(U_, R_, firstOrder);
     if (residualBefore) *residualBefore = rms(R_);
     localTimeStep(cfl);
-    if (opt_.integrator == Integrator::LUSGS) return lusgs();
+    if (opt_.integrator == Integrator::LUSGS) return lusgs(false);
+    if (opt_.integrator == Integrator::LineImplicit) return lusgs(true);
     static const Real alpha[4] = {0.25, 1.0 / 3.0, 0.5, 1.0};
     int rejected = 0;
     U0_ = U_;

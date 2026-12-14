@@ -22,6 +22,16 @@ namespace cfd2d::flux {
 // the flux is linear in S, so passing S = n dS gives the flux through the whole face.
 Cons physicalFlux(const Prim& W, Vec2 S, const GasModel& gas);
 
+// Jacobian dF/dU of the physical flux F(U) . S (conservative variables rho, rho u, rho v, rho E).
+// With theta = u Sx + v Sy, phi^2 = (gamma - 1)(u^2 + v^2) / 2 and H the total enthalpy (Blazek,
+// Computational Fluid Dynamics, Appendix A.9; Hirsch, Vol. 2, Sec. 16.1):
+//   [ 0                    Sx                         Sy                         0              ]
+//   [ Sx phi^2 - u theta   theta - (gamma-2) u Sx     u Sy - (gamma-1) v Sx      (gamma-1) Sx   ]
+//   [ Sy phi^2 - v theta   v Sx - (gamma-1) u Sy      theta - (gamma-2) v Sy     (gamma-1) Sy   ]
+//   [ theta (phi^2 - H)    H Sx - (gamma-1) u theta   H Sy - (gamma-1) v theta   gamma theta    ]
+// F is homogeneous of degree one in U, so A U = F (checked in the unit tests with finite differences).
+std::array<std::array<Real, 4>, 4> fluxJacobian(const Prim& W, Vec2 S, const GasModel& gas);
+
 // Roe-averaged state between L and R (weights sqrt(rho)).
 struct RoeAverage {
     Real rho = 0.0;  // sqrt(rhoL rhoR)

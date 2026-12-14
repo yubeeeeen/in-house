@@ -2,6 +2,7 @@
 #include "bc/boundary.hpp"
 #include "io/config.hpp"
 #include "mesh/structured_mesh.hpp"
+#include "core/small_matrix.hpp"
 #include "solver/case_setup.hpp"
 #include "solver/flow_solver.hpp"
 #include "viscous/viscous.hpp"
@@ -493,4 +494,80 @@ TEST_CASE("closed domain: total mass stays at its initial value; the converged s
     CHECK_FALSE(bc::isClosed(open));
     open.segments[1].type = bc::Type::SlipWall;
     CHECK(bc::isClosed(open));
+}
+
+TEST_CASE("block-tridiagonal solve matches the assembled system") {
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<Real> d(-1.0, 1.0);
+    const int n = 7;
+    std::vector<Mat4> lower(n), diag(n), upper(n);
+    std::vector<Vec4> rhs(n);
+    for (int k = 0; k < n; ++k)
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                lower[k][r][c] = d(rng);
+                upper[k][r][c] = d(rng);
+                diag[k][r][c] = d(rng) + (r == c ? 9.0 : 0.0);
+            }
+            rhs[k][r] = d(rng);
+        }
+    const std::vector<Mat4> L = lower, D = diag, U = upper;
+    const std::vector<Vec4> b = rhs;
+    solveBlockTridiagonal(lower, diag, upper, rhs);
+    auto add = [](Vec4& y, const Vec4& t) {
+        for (int r = 0; r < 4; ++r) y[r] += t[r];
+    };
+    for (int k = 0; k < n; ++k) {  // residual of the original system
+        Vec4 y = mul(D[k], rhs[k]);
+        if (k > 0) add(y, mul(L[k], rhs[k - 1]));
+        if (k < n - 1) add(y, mul(U[k], rhs[k + 1]));
+        for (int r = 0; r < 4; ++r) CHECK(y[r] == doctest::Approx(b[k][r]).epsilon(1e-12));
+    }
+    const Mat4 Dinv = inverse(D[0]);
+    const Mat4 I = mul(D[0], Dinv);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) CHECK(I[r][c] == doctest::Approx(r == c ? 1.0 : 0.0).scale(1.0).epsilon(1e-13));
+}
+
+TEST_CASE("line-implicit smoother: same converged solution as LU-SGS, fewer iterations on a stretched grid") {
+    // viscous flow over an isothermal wall on a grid stretched towards the wall (aspect ratio ~100)
+    auto solve = [](solver::Integrator integ, int levels, long& iterations) {
+        bc::Conditions c;
+        c.freeStream = {1.0, 0.3, 0.0, 1.0 / 1.4};
+        c.segments = {{bc::Side::JMin, 0, -1, bc::Type::NoSlipWall, {}, 1.0},
+                      {bc::Side::IMin, 0, -1, bc::Type::Farfield},
+                      {bc::Side::IMax, 0, -1, bc::Type::Farfield},
+                      {bc::Side::JMax, 0, -1, bc::Type::Farfield}};
+        viscous::Model v;
+        v.muRef = 0.3 / 2000.0;
+        solver::Options o;
+        o.cfl = 50;
+        o.recon.limiter = reconstruction::Limiter::None;
+        o.integrator = integ;
+        o.multigridLevels = levels;
+        auto s = std::make_unique<solver::FlowSolver>(mesh::cartesianMesh(16, 32, 0.0, 1.0, 0.0, 0.5, 1.0, 60.0), c,
+                                                      GasModel{1.4}, v, o);
+        s->initialize(c.freeStream);
+        iterations = s->run(40000, 1e-11);
+        return s;
+    };
+    long nL = 0, nLine = 0, nMgL = 0, nMgLine = 0;
+    const auto a = solve(solver::Integrator::LUSGS, 1, nL);
+    const auto b = solve(solver::Integrator::LineImplicit, 1, nLine);
+    const auto c = solve(solver::Integrator::LUSGS, 3, nMgL);
+    const auto d = solve(solver::Integrator::LineImplicit, 3, nMgLine);
+    MESSAGE("LU-SGS " << nL << ", line " << nLine << ", multigrid LU-SGS " << nMgL << ", multigrid line " << nMgLine);
+    CHECK(nLine * 2 < nL);
+    CHECK(nMgLine < nMgL);
+    Real diff = 0.0;
+    for (int j = 0; j < 32; ++j)
+        for (int i = 0; i < 16; ++i) {
+            const int k = a->mesh().cell(i, j);
+            for (const auto* s : {b.get(), c.get(), d.get()})
+                diff = std::max({diff, std::fabs(a->primitive()[k].u - s->primitive()[k].u),
+                                 std::fabs(a->primitive()[k].v - s->primitive()[k].v),
+                                 std::fabs(a->primitive()[k].p - s->primitive()[k].p)});
+        }
+    MESSAGE("max difference " << diff);
+    CHECK(diff < 1e-9);
 }

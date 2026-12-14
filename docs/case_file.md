@@ -32,7 +32,7 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `entropy_fix` | 0.1 | Harten 엔트로피 보정 계수 (0이면 끔) |
 | `low_mach_fix` | off | Rieper 저마하 보정 (LMRoe). M ≲ 0.2 정상 유동의 정확도를 마하수와 무관하게 함. LU-SGS는 `cfl = 5` 정도로 (50에서 발산) |
 | `body_force` | 0 0 | 단위 부피당 균일 체적력 FX FY (평균 압력 구배 −dp/dx 역할, 에너지에 f·u 일) |
-| `integrator` | lusgs | `lusgs` / `rk4` |
+| `integrator` | lusgs | `lusgs` / `line` / `rk4`. `line`: LU-SGS의 선 내재적 변형. j선(보통 벽 수직)마다 같은 1차 Jacobian(½(A − ωλI) − λ_v I, A는 해석적 플럭스 Jacobian)의 블록 삼중대각 시스템을 풀고, i 방향은 LU-SGS처럼 행렬 없이 대칭 Gauss–Seidel. 종횡비가 큰 점성 격자용 |
 | `cfl`, `cfl_start`, `cfl_ramp` | 50 (rk4: 1.0), min(cfl,1), 100 | CFL을 `cfl_start`에서 `cfl_ramp` 반복 동안 선형으로 올림 |
 | `omega` | 1.0 | LU-SGS 분광 반경 이완 계수 |
 | `first_order_iter` | 0 | 처음 이 횟수만큼 1차로 계산한 뒤 MUSCL |

@@ -440,5 +440,27 @@
     ],
     "rtol": 1e-07,
     "about": "solver: NACA 0012 transonic as naca0012_transonic, 3-level W-cycle with damped correction, 100 cycles"
+  },
+  "flat_plate_line": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/flat_plate.cfg",
+    "set": [
+      "integrator=line"
+    ],
+    "rtol": 1e-07,
+    "about": "solver: flat plate as flat_plate, line-implicit LU-SGS (block-tridiagonal j-lines), 300 iterations"
+  },
+  "flat_plate_line_multigrid": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/flat_plate.cfg",
+    "set": [
+      "integrator=line",
+      "multigrid=3",
+      "max_iter=100"
+    ],
+    "rtol": 1e-07,
+    "about": "solver: flat plate, line-implicit smoother in a 3-level W-cycle, 100 cycles"
   }
 }

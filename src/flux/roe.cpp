@@ -16,6 +16,20 @@ Cons physicalFlux(const Prim& W, Vec2 S, const GasModel& gas) {
     };
 }
 
+std::array<std::array<Real, 4>, 4> fluxJacobian(const Prim& W, Vec2 S, const GasModel& gas) {
+    const Real g = gas.gamma;
+    const Real u = W.u, v = W.v;
+    const Real th = u * S.x + v * S.y;
+    const Real phi2 = 0.5 * (g - 1.0) * (u * u + v * v);
+    const Real H = gas.totalEnthalpy(W);
+    return {{
+        {0.0, S.x, S.y, 0.0},
+        {S.x * phi2 - u * th, th - (g - 2.0) * u * S.x, u * S.y - (g - 1.0) * v * S.x, (g - 1.0) * S.x},
+        {S.y * phi2 - v * th, v * S.x - (g - 1.0) * u * S.y, th - (g - 2.0) * v * S.y, (g - 1.0) * S.y},
+        {th * (phi2 - H), H * S.x - (g - 1.0) * u * th, H * S.y - (g - 1.0) * v * th, g * th},
+    }};
+}
+
 RoeAverage roeAverage(const Prim& L, const Prim& R, const GasModel& gas) {
     assert(L.rho > 0 && R.rho > 0);
     const Real sL = std::sqrt(L.rho);

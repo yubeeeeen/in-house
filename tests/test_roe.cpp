@@ -235,3 +235,32 @@ TEST_CASE("roeFlux low-Mach fix: unchanged at M >= 1 or without a normal-velocit
     CHECK(dRoe > 0.0);
     CHECK(dLm == doctest::Approx(0.07 * dRoe).epsilon(0.05));
 }
+
+TEST_CASE("fluxJacobian: homogeneity A U = F and finite differences") {
+    const GasModel gas{1.4};
+    for (const Prim W : {Prim{1.2, 0.3, -0.7, 0.9}, Prim{0.4, -1.5, 0.2, 0.3}, Prim{1.0, 0.0, 0.0, 1.0 / 1.4}}) {
+        for (const Vec2 S : {Vec2{0.6, 0.8}, Vec2{-1.3, 0.25}}) {
+            const auto A = flux::fluxJacobian(W, S, gas);
+            const Cons U = gas.toConservative(W);
+            const Real u[4] = {U.rho, U.rhou, U.rhov, U.rhoE};
+            const Cons F = flux::physicalFlux(W, S, gas);
+            const Real f[4] = {F.rho, F.rhou, F.rhov, F.rhoE};
+            for (int r = 0; r < 4; ++r) {  // Euler's theorem for the degree-one homogeneous flux
+                Real au = 0.0;
+                for (int c = 0; c < 4; ++c) au += A[r][c] * u[c];
+                CHECK(au == doctest::Approx(f[r]).epsilon(1e-13).scale(1.0));
+            }
+            for (int c = 0; c < 4; ++c) {  // column c by central differences
+                const Real h = 1e-6;
+                Real up[4] = {u[0], u[1], u[2], u[3]}, um[4] = {u[0], u[1], u[2], u[3]};
+                up[c] += h;
+                um[c] -= h;
+                const Cons Fp = flux::physicalFlux(gas.toPrimitive({up[0], up[1], up[2], up[3]}), S, gas);
+                const Cons Fm = flux::physicalFlux(gas.toPrimitive({um[0], um[1], um[2], um[3]}), S, gas);
+                const Real d[4] = {(Fp.rho - Fm.rho) / (2 * h), (Fp.rhou - Fm.rhou) / (2 * h), (Fp.rhov - Fm.rhov) / (2 * h),
+                                   (Fp.rhoE - Fm.rhoE) / (2 * h)};
+                for (int r = 0; r < 4; ++r) CHECK(A[r][c] == doctest::Approx(d[r]).epsilon(1e-7).scale(1.0));
+            }
+        }
+    }
+}
