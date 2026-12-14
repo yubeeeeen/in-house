@@ -156,5 +156,5 @@ python3 tools/mms/run_order_study.py --exe build/ns_mms --order 2 -- --mu 0.01 -
 | NACA 0012 Euler M = 0.5, α = 1.25° | 패널법 + 압축성 보정, 가짜 항력 → 0 | VALIDATION.md |
 | NACA 0012 Euler M = 0.8, α = 1.25° | 격자 수렴 | VALIDATION.md |
 | 층류 평판 Re = 1e5 | Blasius | Cf 1.7 % 이내, CD +1.3 % |
-| Lid-driven cavity Re = 100 | Ghia et al. (1982) | u 0.6 %, v 1.0 % (U_lid 기준) |
+| Lid-driven cavity Re = 100 (등온 벽) | Ghia et al. (1982) | u 0.5 %, v 0.9 % (U_lid 기준) |
 | 음속 희박파 (1D) | 정확한 Riemann 해 | 엔트로피 보정 없으면 팽창 충격 → 보정으로 제거 |
