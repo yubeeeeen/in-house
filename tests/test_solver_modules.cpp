@@ -573,6 +573,52 @@ TEST_CASE("line-implicit smoother: same converged solution as LU-SGS, fewer iter
     CHECK(diff < 1e-9);
 }
 
+TEST_CASE("Newton-Krylov: same converged solution as LU-SGS, in a few tens of steps") {
+    // the stretched viscous wall case of the line-implicit test, with a smooth limiter (Venkatakrishnan)
+    auto solve = [](solver::Integrator integ, bool block, bool line, long& iterations) {
+        bc::Conditions c;
+        c.freeStream = {1.0, 0.3, 0.0, 1.0 / 1.4};
+        c.segments = {{bc::Side::JMin, 0, -1, bc::Type::NoSlipWall, {}, 1.0},
+                      {bc::Side::IMin, 0, -1, bc::Type::Farfield},
+                      {bc::Side::IMax, 0, -1, bc::Type::Farfield},
+                      {bc::Side::JMax, 0, -1, bc::Type::Farfield}};
+        viscous::Model v;
+        v.muRef = 0.3 / 2000.0;
+        solver::Options o;
+        o.cfl = 50;
+        o.recon.limiter = reconstruction::Limiter::Venkatakrishnan;
+        o.integrator = integ;
+        o.newtonBlockPreconditioner = block;
+        o.newtonLinePreconditioner = line;
+        auto s = std::make_unique<solver::FlowSolver>(mesh::cartesianMesh(16, 32, 0.0, 1.0, 0.0, 0.5, 1.0, 60.0), c,
+                                                      GasModel{1.4}, v, o);
+        s->initialize(c.freeStream);
+        iterations = s->run(40000, 1e-11);
+        return s;
+    };
+    long nL = 0, nBlock = 0, nLu = 0, nLine = 0;
+    const auto a = solve(solver::Integrator::LUSGS, false, false, nL);
+    const auto b = solve(solver::Integrator::Newton, true, false, nBlock);
+    const auto c = solve(solver::Integrator::Newton, false, false, nLu);
+    const auto d = solve(solver::Integrator::Newton, false, true, nLine);
+    MESSAGE("LU-SGS " << nL << ", Newton (block) " << nBlock << ", Newton (LU-SGS) " << nLu << ", Newton (line) "
+                      << nLine);
+    CHECK(nBlock < 40);
+    CHECK(nLu < 60);
+    CHECK(nLine < 60);
+    Real diff = 0.0;
+    for (int j = 0; j < 32; ++j)
+        for (int i = 0; i < 16; ++i) {
+            const int k = a->mesh().cell(i, j);
+            for (const auto* s : {b.get(), c.get(), d.get()})
+                diff = std::max({diff, std::fabs(a->primitive()[k].u - s->primitive()[k].u),
+                                 std::fabs(a->primitive()[k].v - s->primitive()[k].v),
+                                 std::fabs(a->primitive()[k].p - s->primitive()[k].p)});
+        }
+    MESSAGE("max difference " << diff);
+    CHECK(diff < 1e-9);
+}
+
 TEST_CASE("bc: characteristic pressure outlet imposes p_inf at the face") {
     // The ghost state lies on the outgoing characteristic of the interior state (p + rho a u_n and the
     // entropy carried out), so the face Riemann problem returns p_inf; with only p replaced in the

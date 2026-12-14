@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace cfd2d::solver {
@@ -29,6 +32,21 @@ Prim average(const Prim& a, const Prim& b) {
 }
 
 Vec2 unit(Vec2 a) { return (1.0 / norm(a)) * a; }
+
+// Impermeable wall: only the wall pressure acts, F = (0, p_w S, p_w u_w . S). p_w solves the reflection
+// Riemann problem of the interior face state Wi (linear acoustic for compression, isentropic for
+// expansion). A ghost-cell Roe flux would also pass mass and energy ~ (p_ghost - p_interior) / 2a
+// through the wall. interiorRight: the interior cell is on the right of the face (S points into it).
+Cons wallFlux(const Prim& Wi, Vec2 S, Vec2 uw, bool interiorRight, const GasModel& gas, Real& pw) {
+    const Real dS = norm(S);
+    const Vec2 n = (1.0 / dS) * S;
+    const Real qOut = (interiorRight ? -1.0 : 1.0) * ((Wi.u - uw.x) * n.x + (Wi.v - uw.y) * n.y);  // towards the wall
+    const Real a = gas.soundSpeed(Wi);
+    const Real g = gas.gamma;
+    pw = qOut >= 0.0 ? Wi.p + Wi.rho * a * qOut
+                     : Wi.p * std::pow(std::fmax(1.0 + 0.5 * (g - 1.0) * qOut / a, 0.0), 2.0 * g / (g - 1.0));
+    return {0.0, pw * S.x, pw * S.y, pw * (uw.x * S.x + uw.y * S.y)};
+}
 
 }  // namespace
 
@@ -98,6 +116,8 @@ void FlowSolver::initialize(const std::function<Prim(Vec2)>& W) {
             U_[c] = gas_.toConservative(W(mesh_.centroid[c]));
         }
     iter_ = 0;
+    newtonCfl_ = 0.0;
+    newtonResidualPrev_ = 0.0;
     massTarget_ = totalMass();
 }
 
@@ -196,20 +216,7 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
                                               : reconstruction::FaceStates{W_[L], W_[Rc]};
         Cons F;
         if (wall) {
-            // Impermeable wall: only the wall pressure acts, F = (0, p_w S, p_w u_w . S). p_w solves the
-            // reflection Riemann problem of the interior face state (linear acoustic for compression,
-            // isentropic for expansion). A ghost-cell Roe flux would also pass mass and energy
-            // ~ (p_ghost - p_interior) / 2a through the wall.
-            const Prim& Wi = interiorRight ? st.right : st.left;
-            const Real dS = norm(S);
-            const Vec2 n = (1.0 / dS) * S;
-            const Real qOut = (interiorRight ? -1.0 : 1.0) * ((Wi.u - uw.x) * n.x + (Wi.v - uw.y) * n.y);  // towards the wall
-            const Real a = gas_.soundSpeed(Wi);
-            const Real g = gas_.gamma;
-            const Real pw = qOut >= 0.0 ? Wi.p + Wi.rho * a * qOut
-                                        : Wi.p * std::pow(std::fmax(1.0 + 0.5 * (g - 1.0) * qOut / a, 0.0), 2.0 * g / (g - 1.0));
-            F = {0.0, pw * S.x, pw * S.y, pw * (uw.x * S.x + uw.y * S.y)};
-            pWall = pw;
+            F = wallFlux(interiorRight ? st.right : st.left, S, uw, interiorRight, gas_, pWall);
         } else {
             F = flux::roeFlux(st.left, st.right, S, gas_, opt_.roe);
         }
@@ -295,7 +302,8 @@ void FlowSolver::localTimeStep(Real cfl) {
         }
 }
 
-int FlowSolver::lusgs(bool lineImplicit) {
+void FlowSolver::implicitSolve(const std::vector<Cons>& rhsIn, std::vector<Cons>& x, bool lineImplicit, bool linear,
+                               bool prepare) {
     const auto& m = mesh_;
     const Real omega = opt_.lusgsOmega;
     const Real visFactor = std::max(4.0 / 3.0, gas_.gamma / visc_.prandtl);
@@ -309,7 +317,7 @@ int FlowSolver::lusgs(bool lineImplicit) {
         }
     };
     const int di[4] = {-1, 1, 0, 0}, dj[4] = {0, 0, -1, 1};
-    for (int j = 0; j < m.nj; ++j)
+    for (int j = 0; prepare && j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
             const int c = m.cell(i, j);
             Real sum = 0.0, sumV = 0.0;
@@ -328,23 +336,35 @@ int FlowSolver::lusgs(bool lineImplicit) {
             diag_[c] = m.volume[c] / dt_[c] + 0.5 * omega * sum + sumV;
         }
     // off-diagonal block times dU of interior neighbour nb, seen from cell c through face k
+    // linear: A(U_nb) x_nb (a fixed linear operator, for use as a Krylov preconditioner); otherwise the flux
+    // difference F(U_nb + x_nb) - F(U_nb) of matrix-free LU-SGS
     auto offDiagonal = [&](int c, int k, int nb, Vec2 S) {
         const Prim Wn = gas_.toPrimitive(U_[nb]);
-        const Prim Wp = gas_.toPrimitive(U_[nb] + dU_[nb]);
-        const Cons dF = flux::physicalFlux(Wp, S, gas_) - flux::physicalFlux(Wn, S, gas_);
-        return 0.5 * (dF - (omega * lambda_[c][k]) * dU_[nb]) - lambdaV_[c][k] * dU_[nb];
+        Cons dF;
+        if (linear) {
+            const auto A = flux::fluxJacobian(Wn, S, gas_);
+            const Real v[4] = {x[nb].rho, x[nb].rhou, x[nb].rhov, x[nb].rhoE};
+            Real y[4] = {0, 0, 0, 0};
+            for (int r = 0; r < 4; ++r)
+                for (int q = 0; q < 4; ++q) y[r] += A[r][q] * v[q];
+            dF = {y[0], y[1], y[2], y[3]};
+        } else {
+            const Prim Wp = gas_.toPrimitive(U_[nb] + x[nb]);
+            dF = flux::physicalFlux(Wp, S, gas_) - flux::physicalFlux(Wn, S, gas_);
+        }
+        return 0.5 * (dF - (omega * lambda_[c][k]) * x[nb]) - lambdaV_[c][k] * x[nb];
     };
-    std::fill(dU_.begin(), dU_.end(), Cons{});
+    x.assign(rhsIn.size(), Cons{});
     if (!lineImplicit) {
         for (int j = 0; j < m.nj; ++j)
             for (int i = 0; i < m.ni; ++i) {
                 const int c = m.cell(i, j);
-                Cons rhs = -1.0 * R_[c];
+                Cons rhs = rhsIn[c];
                 for (int k : {0, 2}) {
                     if (!m.interior(i + di[k], j + dj[k])) continue;
                     rhs = rhs - offDiagonal(c, k, m.cell(i + di[k], j + dj[k]), area(i, j, k));
                 }
-                dU_[c] = (1.0 / diag_[c]) * rhs;
+                x[c] = (1.0 / diag_[c]) * rhs;
             }
         for (int j = m.nj - 1; j >= 0; --j)
             for (int i = m.ni - 1; i >= 0; --i) {
@@ -354,7 +374,7 @@ int FlowSolver::lusgs(bool lineImplicit) {
                     if (!m.interior(i + di[k], j + dj[k])) continue;
                     corr = corr + offDiagonal(c, k, m.cell(i + di[k], j + dj[k]), area(i, j, k));
                 }
-                dU_[c] = dU_[c] - (1.0 / diag_[c]) * corr;
+                x[c] = x[c] - (1.0 / diag_[c]) * corr;
             }
     } else {
         // Line-implicit symmetric Gauss-Seidel: the j-lines (wall-normal on the usual grids) are solved
@@ -389,13 +409,13 @@ int FlowSolver::lusgs(bool lineImplicit) {
             factorBlockTridiagonal(lower, diagB, upper);
             for (int j = 0; j < n; ++j) {
                 const int c = m.cell(i, j);
-                Cons r = -1.0 * R_[c];
+                Cons r = rhsIn[c];
                 if (m.interior(i - 1, j)) r = r - offDiagonal(c, 0, m.cell(i - 1, j), area(i, j, 0));
                 rhs[j] = toVec(r);
             }
             solveFactoredBlockTridiagonal(lower, diagB, upper, rhs);
             for (int j = 0; j < n; ++j) {
-                dU_[m.cell(i, j)] = toCons(rhs[j]);
+                x[m.cell(i, j)] = toCons(rhs[j]);
                 lineLower_[i * n + j] = lower[j];
                 lineDiag_[i * n + j] = diagB[j];
                 lineUpper_[i * n + j] = upper[j];
@@ -409,9 +429,16 @@ int FlowSolver::lusgs(bool lineImplicit) {
                 upper[j] = lineUpper_[i * n + j];
             }
             solveFactoredBlockTridiagonal(lower, diagB, upper, rhs);
-            for (int j = 0; j < n; ++j) dU_[m.cell(i, j)] = dU_[m.cell(i, j)] - toCons(rhs[j]);
+            for (int j = 0; j < n; ++j) x[m.cell(i, j)] = x[m.cell(i, j)] - toCons(rhs[j]);
         }
     }
+}
+
+int FlowSolver::lusgs(bool lineImplicit) {
+    const auto& m = mesh_;
+    rhs_.resize(R_.size());
+    for (size_t c = 0; c < R_.size(); ++c) rhs_[c] = -1.0 * R_[c];
+    implicitSolve(rhs_, dU_, lineImplicit, false, true);
     int bad = 0;
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
@@ -421,7 +448,289 @@ int FlowSolver::lusgs(bool lineImplicit) {
     return bad;
 }
 
+Real FlowSolver::dotInterior(const std::vector<Cons>& a, const std::vector<Cons>& b) const {
+    Real s = 0.0;
+    for (int j = 0; j < mesh_.nj; ++j)
+        for (int i = 0; i < mesh_.ni; ++i) {
+            const int c = mesh_.cell(i, j);
+            s += a[c].rho * b[c].rho + a[c].rhou * b[c].rhou + a[c].rhov * b[c].rhov + a[c].rhoE * b[c].rhoE;
+        }
+    return s;
+}
+
+void FlowSolver::approximateOperator(const std::vector<Cons>& x, std::vector<Cons>& y) {
+    // the first-order operator whose LU-SGS factorization is the preconditioner:
+    //   y_c = diag_c x_c + sum_k [1/2 (A(U_nb) S_k - omega lambda_k) - lambdaV_k] x_nb   (interior nb)
+    const auto& m = mesh_;
+    const Real omega = opt_.lusgsOmega;
+    y.assign(x.size(), Cons{});
+    const int di[4] = {-1, 1, 0, 0}, dj[4] = {0, 0, -1, 1};
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            Cons r = diag_[c] * x[c];
+            for (int k = 0; k < 4; ++k) {
+                if (!m.interior(i + di[k], j + dj[k])) continue;
+                const int nb = m.cell(i + di[k], j + dj[k]);
+                const Vec2 S = k == 0 ? -m.Si[m.iface(i, j)] : k == 1 ? m.Si[m.iface(i + 1, j)]
+                             : k == 2 ? -m.Sj[m.jface(i, j)] : m.Sj[m.jface(i, j + 1)];
+                const auto A = flux::fluxJacobian(gas_.toPrimitive(U_[nb]), S, gas_);
+                const Real v[4] = {x[nb].rho, x[nb].rhou, x[nb].rhov, x[nb].rhoE};
+                Real a[4] = {0, 0, 0, 0};
+                for (int q = 0; q < 4; ++q)
+                    for (int t = 0; t < 4; ++t) a[q] += A[q][t] * v[t];
+                const Cons Ax{a[0], a[1], a[2], a[3]};
+                r = r + 0.5 * (Ax - (omega * lambda_[c][k]) * x[nb]) - lambdaV_[c][k] * x[nb];
+            }
+            y[c] = r;
+        }
+}
+
+void FlowSolver::buildBlockJacobian() {
+    // dR_c/dU of the first-order residual: Roe face fluxes of the cell states (wall faces: wall pressure
+    // flux), each 4 x 4 block by forward differences of the flux function in conservative variables.
+    // Ghost states are held fixed (boundary faces contribute to the diagonal only). Viscous terms enter
+    // as the scalar spectral radius, as in LU-SGS.
+    const auto& m = mesh_;
+    const int n = m.cellCount();
+    blockDiagInv_.assign(n, Mat4{});
+    blockOff_.assign(n, {});
+    std::vector<Mat4> diag(n, Mat4{});
+    const Real visFactor = std::max(4.0 / 3.0, gas_.gamma / visc_.prandtl);
+    auto fdBlock = [&](const std::function<Cons(const Prim&)>& f, const Prim& W) {
+        const Cons U = gas_.toConservative(W);
+        const Cons F0 = f(W);
+        Mat4 J{};
+        for (int q = 0; q < 4; ++q) {
+            Real u[4] = {U.rho, U.rhou, U.rhov, U.rhoE};
+            const Real h = 1e-7 * (1.0 + std::fabs(u[q]));
+            u[q] += h;
+            const Cons Fp = f(gas_.toPrimitive(Cons{u[0], u[1], u[2], u[3]}));
+            const Real d[4] = {(Fp.rho - F0.rho) / h, (Fp.rhou - F0.rhou) / h, (Fp.rhov - F0.rhov) / h, (Fp.rhoE - F0.rhoE) / h};
+            for (int r = 0; r < 4; ++r) J[r][q] = d[r];
+        }
+        return J;
+    };
+    auto addTo = [](Mat4& a, const Mat4& b, Real s) {
+        for (int r = 0; r < 4; ++r)
+            for (int q = 0; q < 4; ++q) a[r][q] += s * b[r][q];
+    };
+    // face between L and R (area vector S from L to R); kL: index of R as neighbour of L, kR: of L as neighbour of R
+    auto face = [&](int iL, int jL, int iR, int jR, Vec2 S, char wall, Vec2 uw, int kL, int kR) {
+        const bool inL = m.interior(iL, jL), inR = m.interior(iR, jR);
+        const int L = m.cell(iL, jL), R = m.cell(iR, jR);
+        if (wall) {
+            const bool interiorRight = inR;
+            const int c = interiorRight ? R : L;
+            Real pw;
+            const Mat4 J = fdBlock([&](const Prim& W) { return wallFlux(W, S, uw, interiorRight, gas_, pw); }, W_[c]);
+            addTo(diag[c], J, interiorRight ? -1.0 : 1.0);
+            return;
+        }
+        const Prim WL = W_[L], WR = W_[R];
+        if (inL) {
+            const Mat4 JL = fdBlock([&](const Prim& W) { return flux::roeFlux(W, WR, S, gas_, opt_.roe); }, WL);
+            addTo(diag[L], JL, 1.0);
+            if (inR) addTo(blockOff_[R][kR], JL, -1.0);
+        }
+        if (inR) {
+            const Mat4 JR = fdBlock([&](const Prim& W) { return flux::roeFlux(WL, W, S, gas_, opt_.roe); }, WR);
+            addTo(diag[R], JR, -1.0);
+            if (inL) addTo(blockOff_[L][kL], JR, 1.0);
+        }
+    };
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i <= m.ni; ++i) {
+            const int f = m.iface(i, j);
+            face(i - 1, j, i, j, m.Si[f], wallI_[f], wallVelI_[f], 1, 0);
+        }
+    for (int j = 0; j <= m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int f = m.jface(i, j);
+            face(i, j - 1, i, j, m.Sj[f], wallJ_[f], wallVelJ_[f], 3, 2);
+        }
+    const int di[4] = {-1, 1, 0, 0}, dj[4] = {0, 0, -1, 1};
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            Real sumV = 0.0;
+            if (visc_.enabled())
+                for (int k = 0; k < 4; ++k) {
+                    const Vec2 S = k == 0 ? m.Si[m.iface(i, j)] : k == 1 ? m.Si[m.iface(i + 1, j)]
+                                 : k == 2 ? m.Sj[m.jface(i, j)] : m.Sj[m.jface(i, j + 1)];
+                    const Prim f = average(W_[c], W_[m.cell(i + di[k], j + dj[k])]);
+                    const Real lv = visFactor * visc_.viscosity(viscous::temperature(f, gas_.gamma)) / f.rho * dot(S, S) / m.volume[c];
+                    sumV += lv;
+                    if (m.interior(i + di[k], j + dj[k]))
+                        for (int r = 0; r < 4; ++r) blockOff_[c][k][r][r] -= lv;
+                }
+            for (int r = 0; r < 4; ++r) diag[c][r][r] += m.volume[c] / dt_[c] + sumV;
+            blockDiagInv_[c] = inverse(diag[c]);
+        }
+}
+
+void FlowSolver::blockSgs(const std::vector<Cons>& b, std::vector<Cons>& x, int sweeps) const {
+    const auto& m = mesh_;
+    const int di[4] = {-1, 1, 0, 0}, dj[4] = {0, 0, -1, 1};
+    x.assign(b.size(), Cons{});
+    auto relax = [&](int i, int j) {
+        const int c = m.cell(i, j);
+        Vec4 r{b[c].rho, b[c].rhou, b[c].rhov, b[c].rhoE};
+        for (int k = 0; k < 4; ++k) {
+            if (!m.interior(i + di[k], j + dj[k])) continue;
+            const Cons& xn = x[m.cell(i + di[k], j + dj[k])];
+            r = sub(r, mul(blockOff_[c][k], Vec4{xn.rho, xn.rhou, xn.rhov, xn.rhoE}));
+        }
+        const Vec4 y = mul(blockDiagInv_[c], r);
+        x[c] = {y[0], y[1], y[2], y[3]};
+    };
+    for (int s = 0; s < sweeps; ++s) {
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) relax(i, j);
+        for (int j = m.nj - 1; j >= 0; --j)
+            for (int i = m.ni - 1; i >= 0; --i) relax(i, j);
+    }
+}
+
+void FlowSolver::preconditioner(const std::vector<Cons>& b, std::vector<Cons>& x, bool prepare) {
+    if (opt_.newtonBlockPreconditioner) {
+        if (prepare) buildBlockJacobian();
+        blockSgs(b, x, std::max(1, opt_.newtonPreconditionerSweeps));
+        return;
+    }
+    // x = M^-1 b, then (sweeps - 1) defect corrections x += M^-1 (b - A1 x) on the first-order operator A1
+    implicitSolve(b, x, opt_.newtonLinePreconditioner, true, prepare);
+    for (int s = 1; s < opt_.newtonPreconditionerSweeps; ++s) {
+        approximateOperator(x, pcR_);
+        for (size_t c = 0; c < b.size(); ++c) pcR_[c] = b[c] - pcR_[c];
+        implicitSolve(pcR_, pcX_, opt_.newtonLinePreconditioner, true, false);
+        for (size_t c = 0; c < b.size(); ++c) x[c] = x[c] + pcX_[c];
+    }
+}
+
+int FlowSolver::newtonStep(Real cfl, bool firstOrder, Real* residualBefore) {
+    // One pseudo-transient Newton step (Knoll & Keyes, J. Comput. Phys. 193, 2004):
+    //   (I / dt + V^-1 dR/dU) dU = -R / V,  local dt from CFL_n = cfl * max_k r_k / r_n (SER), capped.
+    // GMRES(m), no restart, with right preconditioning z = M^-1 V v; M ~ V / dt + J_1st-order is solved
+    // approximately by block symmetric Gauss-Seidel on the first-order Roe Jacobian (default) or by one
+    // LU-SGS / line sweep. Jacobian-vector products by forward differences
+    //   J z ~ (R(U + eps z) - R(U)) / eps,  eps = sqrt(eps_mach) sqrt(1 + |U|^2) / |z|.
+    // The difference quotient differentiates the full residual (MUSCL, viscous, boundary conditions).
+    const auto& m = mesh_;
+    residual(U_, R_, firstOrder);
+    const Real res = rms(R_);
+    if (residualBefore) *residualBefore = res;
+    if (!std::isfinite(res)) return 0;
+    // SER (Mulder & van Leer 1985): CFL_n = CFL_(n-1) r_(n-1) / r_n, growth at most x2 per step; reduced
+    // after a damped update (below). cfl (the ramped input CFL) is the floor.
+    if (newtonCfl_ <= 0.0) newtonCfl_ = cfl;
+    else if (newtonResidualPrev_ > 0.0) newtonCfl_ *= std::clamp(newtonResidualPrev_ / std::max(res, 1e-300), 0.5, 2.0);
+    newtonCfl_ = std::clamp(newtonCfl_, cfl, opt_.newtonCflMax);
+    newtonResidualPrev_ = res;
+    const Real cflN = newtonCfl_;
+    localTimeStep(cflN);
+    const int n = m.cellCount();
+    const int kmax = std::max(1, opt_.newtonKrylov);
+    krylovV_.assign(kmax + 1, std::vector<Cons>(n, Cons{}));
+    krylovZ_.assign(kmax, std::vector<Cons>(n, Cons{}));
+    std::vector<Cons> b(n, Cons{}), w(n, Cons{}), tmp(n, Cons{});
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            b[c] = (-1.0 / m.volume[c]) * R_[c];
+        }
+    const Real beta = std::sqrt(dotInterior(b, b));
+    lastKrylov_ = 0;
+    if (!(beta > 0.0)) return 0;
+    const Real normU = std::sqrt(dotInterior(U_, U_));
+    std::vector<std::vector<Real>> H(kmax + 1, std::vector<Real>(kmax, 0.0));
+    std::vector<Real> cs(kmax, 0.0), sn(kmax, 0.0), g(kmax + 1, 0.0);
+    g[0] = beta;
+    for (int c = 0; c < n; ++c) krylovV_[0][c] = (1.0 / beta) * b[c];
+    int k = 0;
+    for (; k < kmax; ++k) {
+        // z = M^-1 (V v)
+        for (int c = 0; c < n; ++c) tmp[c] = m.volume[c] * krylovV_[k][c];
+        preconditioner(tmp, krylovZ_[k], k == 0);
+        auto& z = krylovZ_[k];
+        // w = z / dt + (R(U + eps z) - R(U)) / (eps V)
+        const Real nz = std::sqrt(dotInterior(z, z));
+        const Real eps = 1.49e-8 * std::sqrt(1.0 + normU * normU) / std::max(nz, 1e-300);
+        Upert_ = U_;
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) {
+                const int c = m.cell(i, j);
+                Upert_[c] = U_[c] + eps * z[c];
+            }
+        Rpert_.resize(n);
+        residual(Upert_, Rpert_, firstOrder);
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) {
+                const int c = m.cell(i, j);
+                w[c] = (1.0 / dt_[c]) * z[c] + (1.0 / (eps * m.volume[c])) * (Rpert_[c] - R_[c]);
+            }
+        // modified Gram-Schmidt
+        for (int q = 0; q <= k; ++q) {
+            H[q][k] = dotInterior(w, krylovV_[q]);
+            for (int c = 0; c < n; ++c) w[c] = w[c] - H[q][k] * krylovV_[q][c];
+        }
+        H[k + 1][k] = std::sqrt(dotInterior(w, w));
+        if (H[k + 1][k] > 0.0)
+            for (int c = 0; c < n; ++c) krylovV_[k + 1][c] = (1.0 / H[k + 1][k]) * w[c];
+        // Givens rotations
+        for (int q = 0; q < k; ++q) {
+            const Real t = cs[q] * H[q][k] + sn[q] * H[q + 1][k];
+            H[q + 1][k] = -sn[q] * H[q][k] + cs[q] * H[q + 1][k];
+            H[q][k] = t;
+        }
+        const Real den = std::hypot(H[k][k], H[k + 1][k]);
+        cs[k] = H[k][k] / den;
+        sn[k] = H[k + 1][k] / den;
+        H[k][k] = den;
+        H[k + 1][k] = 0.0;
+        g[k + 1] = -sn[k] * g[k];
+        g[k] = cs[k] * g[k];
+        if (std::fabs(g[k + 1]) <= opt_.newtonTolerance * beta || H[k][k] == 0.0) {
+            ++k;
+            break;
+        }
+    }
+    lastKrylov_ = k;
+    std::vector<Real> y(k, 0.0);
+    for (int q = k - 1; q >= 0; --q) {
+        Real t = g[q];
+        for (int r = q + 1; r < k; ++r) t -= H[q][r] * y[r];
+        y[q] = t / H[q][q];
+    }
+    std::fill(dU_.begin(), dU_.end(), Cons{});
+    for (int q = 0; q < k; ++q)
+        for (int c = 0; c < n; ++c) dU_[c] = dU_[c] + y[q] * krylovZ_[q][c];
+    // global damping: relative change of density and pressure at most newtonMaxChange in every cell
+    // (one factor for the whole update keeps the Newton direction)
+    Real alpha = 1.0;
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            const Prim W0 = W_[c];
+            const Real drho = std::fabs(dU_[c].rho) / W0.rho;
+            if (drho * alpha > opt_.newtonMaxChange) alpha = opt_.newtonMaxChange / drho;
+            const Cons t = U_[c] + alpha * dU_[c];
+            const Real p1 = t.rho > 0.0 ? gas_.toPrimitive(t).p : -W0.p;
+            const Real dp = std::fabs(p1 - W0.p) / W0.p;
+            if (dp > opt_.newtonMaxChange) alpha *= opt_.newtonMaxChange / dp;
+        }
+    if (alpha < 1.0) newtonCfl_ = std::max(cfl, 0.5 * newtonCfl_ * std::max(alpha, 0.1));
+    int bad = 0;
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            if (!positiveUpdate(U_[c], alpha * dU_[c], gas_)) ++bad;
+        }
+    return bad;
+}
+
 int FlowSolver::smooth(Real cfl, bool firstOrder, Real* residualBefore) {
+    if (opt_.integrator == Integrator::Newton) return newtonStep(cfl, firstOrder, residualBefore);
     residual(U_, R_, firstOrder);
     if (residualBefore) *residualBefore = rms(R_);
     localTimeStep(cfl);
@@ -529,6 +838,7 @@ Monitor FlowSolver::iterate() {
     Monitor mon;
     mon.iteration = iter_;
     mon.rejected = cycle(cfl, firstOrder, &mon.residual);
+    mon.krylov = lastKrylov_;
     if (!std::isfinite(mon.residual)) throw std::runtime_error("solver: residual is not finite (diverged)");
     if (totalMassFixed()) {
         // u and T unchanged, rho and p scaled: selects the member of the steady family with the initial mass

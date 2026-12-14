@@ -462,5 +462,48 @@
     ],
     "rtol": 1e-07,
     "about": "solver: flat plate, line-implicit smoother in a 3-level W-cycle, 100 cycles"
+  },
+  "cylinder_newton": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/cylinder.cfg",
+    "set": [
+      "integrator=newton"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: cylinder as cylinder, Newton-Krylov (block-SGS preconditioner), converged to 1e-10"
+  },
+  "naca0012_transonic_newton": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/naca0012_transonic.cfg",
+    "set": [
+      "integrator=newton",
+      "max_iter=150",
+      "tol=1e-10"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: NACA 0012 transonic as naca0012_transonic, Newton-Krylov, converged to 1e-10"
+  },
+  "flat_plate_newton": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/flat_plate.cfg",
+    "set": [
+      "integrator=newton",
+      "max_iter=150",
+      "tol=1e-10"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: flat plate as flat_plate, Newton-Krylov, converged to 1e-10"
   }
 }

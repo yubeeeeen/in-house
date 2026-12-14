@@ -104,9 +104,21 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.roe.entropyFixFactor = cfg.getReal("entropy_fix", o.roe.entropyFixFactor);
     o.roe.lowMachFix = cfg.getBool("low_mach_fix", false);
     const std::string integ = cfg.get("integrator", "lusgs");
-    if (integ != "lusgs" && integ != "rk4" && integ != "line")
-        throw std::runtime_error("config: integrator = lusgs | line | rk4");
-    o.integrator = integ == "lusgs" ? Integrator::LUSGS : integ == "line" ? Integrator::LineImplicit : Integrator::RK4;
+    if (integ != "lusgs" && integ != "rk4" && integ != "line" && integ != "newton")
+        throw std::runtime_error("config: integrator = lusgs | line | newton | rk4");
+    o.integrator = integ == "lusgs"   ? Integrator::LUSGS
+                   : integ == "line"  ? Integrator::LineImplicit
+                   : integ == "newton" ? Integrator::Newton
+                                       : Integrator::RK4;
+    const std::string pc = cfg.get("newton_pc", "block");
+    if (pc != "lusgs" && pc != "line" && pc != "block") throw std::runtime_error("config: newton_pc = lusgs | line | block");
+    o.newtonLinePreconditioner = pc == "line";
+    o.newtonBlockPreconditioner = pc == "block";
+    o.newtonKrylov = static_cast<int>(cfg.getInt("newton_krylov", o.newtonKrylov));
+    o.newtonPreconditionerSweeps = static_cast<int>(cfg.getInt("newton_pc_sweeps", o.newtonPreconditionerSweeps));
+    o.newtonTolerance = cfg.getReal("newton_tol", o.newtonTolerance);
+    o.newtonCflMax = cfg.getReal("newton_cfl_max", o.newtonCflMax);
+    o.newtonMaxChange = cfg.getReal("newton_max_change", o.newtonMaxChange);
     o.cfl = cfg.getReal("cfl", o.integrator == Integrator::RK4 ? 1.0 : 50.0);
     o.cflStart = cfg.getReal("cfl_start", std::min(o.cfl, 1.0));
     o.cflRampIterations = static_cast<int>(cfg.getInt("cfl_ramp", 100));
@@ -115,6 +127,8 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.fixTotalMass = cfg.getBool("fix_total_mass", true);
     o.multigridLevels = static_cast<int>(cfg.getInt("multigrid", 1));
     if (o.multigridLevels < 1) throw std::runtime_error("config: multigrid = number of levels >= 1");
+    if (o.multigridLevels > 1 && o.integrator == Integrator::Newton)
+        throw std::runtime_error("config: integrator = newton does not combine with multigrid");
     const std::string cyc = cfg.get("mg_cycle", "w");
     if (cyc != "v" && cyc != "w") throw std::runtime_error("config: mg_cycle = v | w");
     o.multigridCycle = cyc == "v" ? 1 : 2;

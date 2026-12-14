@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
         auto& s = *c.solver;
         const std::string base = c.output.front() == '/' ? c.output : cfg.directory() + "/" + c.output;
         std::ofstream hist(base + "_history.csv");
-        hist << "iter,residual,cl,cd,rejected\n";
+        hist << "iter,residual,cl,cd,rejected,krylov\n";
         const bool hasWalls = !s.loads(c.momentPoint).surface.empty();
         std::printf("grid %d x %d cells, mach %.4g, alpha %.4g, %s\n", s.mesh().ni, s.mesh().nj, c.mach, c.alphaDeg,
                     s.viscousModel().enabled() ? "laminar Navier-Stokes" : "Euler");
@@ -43,12 +43,14 @@ int main(int argc, char** argv) {
         const long n = s.run(c.maxIter, c.tol, c.absTol, [&](const solver::Monitor& mon) {
             lastIter = mon.iteration;
             lastRes = mon.residual;
-            if (mon.iteration % 10 == 0 || mon.iteration + 1 == c.maxIter) {
+            if (mon.iteration % 10 == 0 || mon.iteration + 1 == c.maxIter || mon.krylov > 0) {
                 solver::Coefficients k{0, 0, 0};
                 if (hasWalls) k = solver::coefficients(s.loads(c.momentPoint), c);
-                hist << mon.iteration << "," << mon.residual << "," << k.cl << "," << k.cd << "," << mon.rejected << "\n";
+                hist << mon.iteration << "," << mon.residual << "," << k.cl << "," << k.cd << "," << mon.rejected << ","
+                     << mon.krylov << "\n";
                 if (mon.iteration % c.monitorEvery == 0)
-                    std::printf("iter %6ld  res %.4e  cl %.6f  cd %.6f%s\n", mon.iteration, mon.residual, k.cl, k.cd,
+                    std::printf("iter %6ld  res %.4e  cl %.6f  cd %.6f%s%s\n", mon.iteration, mon.residual, k.cl, k.cd,
+                                mon.krylov > 0 ? ("  krylov " + std::to_string(mon.krylov)).c_str() : "",
                                 mon.rejected ? "  (positivity limited)" : "");
             }
             return true;

@@ -36,7 +36,7 @@
 
 namespace cfd2d::solver {
 
-enum class Integrator { RK4, LUSGS, LineImplicit };  // LineImplicit: LU-SGS with implicit j-lines
+enum class Integrator { RK4, LUSGS, LineImplicit, Newton };  // LineImplicit: LU-SGS with implicit j-lines
 
 struct Options {
     bool muscl = true;                     // false: first-order (piecewise constant)
@@ -56,6 +56,15 @@ struct Options {
     // initial value. The steady equations of a closed domain do not fix the total mass (a one-parameter
     // family of solutions), and the pseudo-time update with local time steps does not conserve it.
     bool fixTotalMass = true;
+    // Newton-Krylov (Integrator::Newton): pseudo-transient continuation, (V/dt + dR/dU) dU = -R solved by
+    // FGMRES with finite-difference Jacobian-vector products, preconditioned by one LU-SGS (or line) sweep.
+    bool newtonLinePreconditioner = false;
+    bool newtonBlockPreconditioner = true;  // block SGS on the first-order Roe Jacobian (finite-difference blocks)
+    int newtonKrylov = 30;         // Krylov vectors per step (no restart)
+    int newtonPreconditionerSweeps = 2;  // symmetric Gauss-Seidel sweeps on the first-order operator
+    Real newtonTolerance = 1e-2;   // relative linear tolerance (forcing term)
+    Real newtonCflMax = 1e6;       // switched evolution relaxation: CFL *= r_prev / r, capped
+    Real newtonMaxChange = 0.2;    // update damped to |d rho| / rho, |d p| / p <= this
     Real multigridDamping = 0.7;  // factor on the prolonged coarse-grid correction (< 1: robust with shocks)
 };
 
@@ -64,6 +73,7 @@ struct Monitor {
     long iteration = 0;
     Real residual = 0.0;   // RMS of R_rho / V
     int rejected = 0;      // cells whose update was halved to zero (positivity)
+    int krylov = 0;        // Newton-Krylov: Krylov vectors of this step
 };
 
 // Integrated wall loads and per-face surface data (all wall segments).
@@ -116,6 +126,7 @@ public:
     long iteration() const { return iter_; }
     Options& options() { return opt_; }
     long residualEvaluations() const { return evals_; }
+    int lastKrylovIterations() const { return lastKrylov_; }
     Real totalMass() const;  // sum of rho V over the interior cells
     bool totalMassFixed() const { return closed_ && opt_.fixTotalMass && massTarget_ > 0.0; }
     int multigridLevels() const { return coarse_ ? 1 + coarse_->multigridLevels() : 1; }
@@ -126,7 +137,16 @@ private:
     void computeGradients();
     void localTimeStep(Real cfl);
     int lusgs(bool lineImplicit);
+    // x = M^-1 rhs with the LU-SGS (or line-implicit) operator M ~ V / dt + J; prepare: recompute the
+    // spectral radii and diagonal from W_ and dt_; linear: off-diagonal blocks applied as A(U) x
+    void implicitSolve(const std::vector<Cons>& rhs, std::vector<Cons>& x, bool lineImplicit, bool linear, bool prepare);
     int smooth(Real cfl, bool firstOrder, Real* residualBefore);  // one RK or LU-SGS step
+    int newtonStep(Real cfl, bool firstOrder, Real* residualBefore);
+    Real dotInterior(const std::vector<Cons>& a, const std::vector<Cons>& b) const;
+    void approximateOperator(const std::vector<Cons>& x, std::vector<Cons>& y);  // y = (D + offdiag) x, linear
+    void preconditioner(const std::vector<Cons>& b, std::vector<Cons>& x, bool prepare);
+    void buildBlockJacobian();  // first-order Roe Jacobian blocks at U_ (uses W_ and dt_)
+    void blockSgs(const std::vector<Cons>& b, std::vector<Cons>& x, int sweeps) const;
     int cycle(Real cfl, bool firstOrder, Real* residualBefore);   // multigrid cycle from this level down
     void restrictToCoarse(bool firstOrder);
     int prolongCorrection();
@@ -139,7 +159,7 @@ private:
     viscous::Model visc_;
     Options opt_;
 
-    std::vector<Cons> U_, U0_, R_, dU_, source_;
+    std::vector<Cons> U_, U0_, R_, dU_, source_, rhs_;
     std::vector<Cons> forcing_;   // multigrid forcing P of a coarse level (added to R), empty on the finest
     std::vector<Cons> Urestricted_;  // multigrid: U of a coarse level right after restriction
     std::unique_ptr<FlowSolver> coarse_;
@@ -156,6 +176,13 @@ private:
     std::vector<std::array<std::array<Real, 4>, 4>> lineLower_, lineDiag_, lineUpper_;  // line-implicit factors
     bool closed_ = false;
     Real massTarget_ = 0.0;  // total mass of the initial state (closed domains)
+    Real newtonCfl_ = 0.0;      // current pseudo-time CFL of Newton-Krylov
+    Real newtonResidualPrev_ = 0.0;
+    int lastKrylov_ = 0;
+    std::vector<std::vector<Cons>> krylovV_, krylovZ_;
+    std::vector<Cons> Upert_, Rpert_, pcR_, pcX_;
+    std::vector<std::array<std::array<Real, 4>, 4>> blockDiagInv_;                 // per cell
+    std::vector<std::array<std::array<std::array<Real, 4>, 4>, 4>> blockOff_;      // per cell, neighbour k
     long iter_ = 0;
     long evals_ = 0;
 };
