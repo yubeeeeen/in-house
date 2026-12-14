@@ -65,6 +65,9 @@ Type parseType(const std::string& name);
 Side parseSide(const std::string& name);
 const char* name(Type t);
 
+// Closed domain: every segment is a wall, a symmetry plane or periodic (no mass crosses the boundary).
+bool isClosed(const Conditions& c);
+
 // Number of faces along a side.
 int sideLength(const mesh::StructuredMesh& m, Side s);
 

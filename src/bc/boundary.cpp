@@ -51,6 +51,12 @@ const char* name(Type t) {
     return "?";
 }
 
+bool isClosed(const Conditions& c) {
+    for (const auto& seg : c.segments)
+        if (!isWall(seg.type) && seg.type != Type::Symmetry && seg.type != Type::Periodic) return false;
+    return !c.segments.empty();
+}
+
 int sideLength(const StructuredMesh& m, Side s) { return (s == Side::IMin || s == Side::IMax) ? m.nj : m.ni; }
 
 Vec2 inwardArea(const StructuredMesh& m, Side s, int k) {

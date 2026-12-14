@@ -111,6 +111,7 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.cflRampIterations = static_cast<int>(cfg.getInt("cfl_ramp", 100));
     o.lusgsOmega = cfg.getReal("omega", 1.0);
     o.firstOrderIterations = cfg.getInt("first_order_iter", 0);
+    o.fixTotalMass = cfg.getBool("fix_total_mass", true);
     o.multigridLevels = static_cast<int>(cfg.getInt("multigrid", 1));
     if (o.multigridLevels < 1) throw std::runtime_error("config: multigrid = number of levels >= 1");
     const std::string cyc = cfg.get("mg_cycle", "w");

@@ -33,6 +33,7 @@ Vec2 unit(Vec2 a) { return (1.0 / norm(a)) * a; }
 FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel gas, viscous::Model visc, Options opt)
     : mesh_(std::move(mesh)), bcs_(std::move(bcs)), gas_(gas), visc_(visc), opt_(opt) {
     bc::validate(mesh_, bcs_);
+    closed_ = bc::isClosed(bcs_);
     visc_.gamma = gas_.gamma;
     const int n = mesh_.cellCount();
     U_.assign(n, Cons{});
@@ -95,6 +96,17 @@ void FlowSolver::initialize(const std::function<Prim(Vec2)>& W) {
             U_[c] = gas_.toConservative(W(mesh_.centroid[c]));
         }
     iter_ = 0;
+    massTarget_ = totalMass();
+}
+
+Real FlowSolver::totalMass() const {
+    Real m = 0.0;
+    for (int j = 0; j < mesh_.nj; ++j)
+        for (int i = 0; i < mesh_.ni; ++i) {
+            const int c = mesh_.cell(i, j);
+            m += mesh_.volume[c] * U_[c].rho;
+        }
+    return m;
 }
 
 Vec2 FlowSolver::cellDirection(int i, int j, int dir) const {
@@ -458,6 +470,12 @@ Monitor FlowSolver::iterate() {
     mon.iteration = iter_;
     mon.rejected = cycle(cfl, firstOrder, &mon.residual);
     if (!std::isfinite(mon.residual)) throw std::runtime_error("solver: residual is not finite (diverged)");
+    if (totalMassFixed()) {
+        // u and T unchanged, rho and p scaled: selects the member of the steady family with the initial mass
+        const Real f = massTarget_ / totalMass();
+        for (int j = 0; j < mesh_.nj; ++j)
+            for (int i = 0; i < mesh_.ni; ++i) U_[mesh_.cell(i, j)] = f * U_[mesh_.cell(i, j)];
+    }
     ++iter_;
     return mon;
 }

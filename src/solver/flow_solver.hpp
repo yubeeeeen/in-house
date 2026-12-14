@@ -51,6 +51,10 @@ struct Options {
     int multigridLevels = 1;  // 1: single grid; levels are dropped where the grid or bc ranges cannot be halved
     int multigridCycle = 1;   // coarse-level visits per cycle: 1 = V, 2 = W
     int multigridPostSmooth = 0;  // smoothing steps after the coarse-grid correction
+    // Closed domains (bc::isClosed): rescale U after every iteration so the total mass stays at its
+    // initial value. The steady equations of a closed domain do not fix the total mass (a one-parameter
+    // family of solutions), and the pseudo-time update with local time steps does not conserve it.
+    bool fixTotalMass = true;
     Real multigridDamping = 0.7;  // factor on the prolonged coarse-grid correction (< 1: robust with shocks)
 };
 
@@ -111,6 +115,8 @@ public:
     long iteration() const { return iter_; }
     Options& options() { return opt_; }
     long residualEvaluations() const { return evals_; }
+    Real totalMass() const;  // sum of rho V over the interior cells
+    bool totalMassFixed() const { return closed_ && opt_.fixTotalMass && massTarget_ > 0.0; }
     int multigridLevels() const { return coarse_ ? 1 + coarse_->multigridLevels() : 1; }
 
 private:
@@ -146,6 +152,8 @@ private:
     std::vector<Real> wallPI_, wallPJ_;   // wall pressure of the last residual evaluation (for loads)
     std::vector<Real> dt_, diag_;
     std::vector<std::array<Real, 4>> lambda_, lambdaV_;
+    bool closed_ = false;
+    Real massTarget_ = 0.0;  // total mass of the initial state (closed domains)
     long iter_ = 0;
     long evals_ = 0;
 };

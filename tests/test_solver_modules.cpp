@@ -438,3 +438,59 @@ TEST_CASE("multigrid: converges to the single-grid solution, in far fewer cycles
     MESSAGE("max difference " << diff);
     CHECK(diff < 1e-9);
 }
+
+TEST_CASE("closed domain: total mass stays at its initial value; the converged state no longer depends on the path") {
+    // Lid-driven cavity (isothermal walls). Without the mass constraint single grid and multigrid
+    // converged to different members of the steady family (different total mass, max velocity
+    // difference 2.7e-5 at lid speed 0.2); with it they reach the same discrete solution.
+    auto solve = [](int levels, bool fix, long& iterations) {
+        bc::Conditions c;
+        c.freeStream = {1.0, 0.0, 0.0, 1.0 / 1.4};
+        c.segments = {{bc::Side::JMin, 0, -1, bc::Type::NoSlipWall, {}, 1.0},
+                      {bc::Side::IMin, 0, -1, bc::Type::Symmetry},
+                      {bc::Side::IMax, 0, -1, bc::Type::NoSlipWall, {}, 1.0},
+                      {bc::Side::JMax, 0, -1, bc::Type::NoSlipWall, {0.2, 0.0}, 1.0}};
+        viscous::Model v;
+        v.muRef = 0.2 / 100.0;
+        solver::Options o;
+        o.cfl = 100;
+        o.recon.limiter = reconstruction::Limiter::None;
+        o.multigridLevels = levels;
+        o.fixTotalMass = fix;
+        auto s = std::make_unique<solver::FlowSolver>(distortedMesh(16, 0.1), c, GasModel{1.4}, v, o);
+        s->initialize(c.freeStream);
+        CHECK(s->totalMassFixed() == fix);
+        const Real m0 = s->totalMass();
+        iterations = s->run(20000, 1e-11);
+        if (fix) CHECK(s->totalMass() == doctest::Approx(m0).epsilon(1e-13));
+        return s;
+    };
+    auto maxDiff = [](const solver::FlowSolver& a, const solver::FlowSolver& b) {
+        Real d = 0.0;
+        for (int j = 0; j < 16; ++j)
+            for (int i = 0; i < 16; ++i) {
+                const int c = a.mesh().cell(i, j);
+                const Prim& x = a.primitive()[c];
+                const Prim& y = b.primitive()[c];
+                d = std::max({d, std::fabs(x.rho - y.rho), std::fabs(x.u - y.u), std::fabs(x.v - y.v), std::fabs(x.p - y.p)});
+            }
+        return d;
+    };
+    long n1 = 0, n2 = 0, n3 = 0, n4 = 0;
+    const auto a = solve(1, true, n1);
+    const auto b = solve(3, true, n2);
+    const auto c = solve(1, false, n3);
+    const auto d = solve(3, false, n4);
+    MESSAGE("mass fixed: single grid " << n1 << ", multigrid " << n2 << " iterations (not fixed: " << n3 << ", " << n4 << "); difference " << maxDiff(*a, *b)
+                                       << " (not fixed: " << maxDiff(*c, *d) << ")");
+    CHECK(maxDiff(*a, *b) < 1e-9);
+    CHECK(maxDiff(*c, *d) > 1e-7);  // documents the path dependence the constraint removes
+
+    // open domains are not constrained
+    bc::Conditions open;
+    open.segments = {{bc::Side::JMin, 0, -1, bc::Type::NoSlipWall}, {bc::Side::JMax, 0, -1, bc::Type::Farfield},
+                     {bc::Side::IMin, 0, -1, bc::Type::Periodic}, {bc::Side::IMax, 0, -1, bc::Type::Periodic}};
+    CHECK_FALSE(bc::isClosed(open));
+    open.segments[1].type = bc::Type::SlipWall;
+    CHECK(bc::isClosed(open));
+}
