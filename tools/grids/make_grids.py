@@ -155,20 +155,22 @@ def naca0012c(a):
     xo[ni - nw :], yo[ni - nw :] = xs[ni - nw :], R
     xo[nw : ni - nw + 1], yo[nw : ni - nw + 1] = 1.0 + R * np.cos(th), R * np.sin(th)
     # lines: along the normal up to distance Dn from the wall (orthogonal boundary layer cells), then
-    # straight to the outer node
+    # straight to the outer node. First spacing: the wall value on the airfoil; on the wake line it grows
+    # with the streamwise spacing, ds1 >= dx / max_ar (no 1e7 aspect ratios in the far wake)
     Dn = a.normal_layer
     qx, qy = xs + Dn * nx, ys + Dn * ny
-    d = geometric(nj, a.wall, R)
+    dxs = np.gradient(xs)
+    ds1 = np.full(ni + 1, a.wall)
+    wake = np.r_[: nw + 1, ni - nw : ni + 1]
+    ds1[wake] = np.maximum(a.wall, np.abs(dxs[wake]) / a.max_ar)
     x = np.empty((nj + 1, ni + 1))
     y = np.empty_like(x)
-    for j, dist in enumerate(d):
-        if dist <= Dn:
-            x[j] = xs + dist * nx
-            y[j] = ys + dist * ny
-        else:
-            f = (dist - Dn) / (R - Dn)
-            x[j] = qx + f * (xo - qx)
-            y[j] = qy + f * (yo - qy)
+    for i in range(ni + 1):
+        d = geometric(nj, ds1[i], R)
+        f = np.clip((d - Dn) / (R - Dn), 0.0, None)
+        near = d <= Dn
+        x[:, i] = np.where(near, xs[i] + d * nx[i], qx[i] + f * (xo[i] - qx[i]))
+        y[:, i] = np.where(near, ys[i] + d * ny[i], qy[i] + f * (yo[i] - qy[i]))
     # the wake cut: both sides share the j = 0 nodes exactly
     x[0, ni - nw :] = x[0, nw::-1]
     y[0, ni - nw :] = y[0, nw::-1]
@@ -247,6 +249,7 @@ def main():
     p.add_argument("--xfar", type=float, default=100.0)
     p.add_argument("--wall", type=float, default=2e-6)
     p.add_argument("--normal-layer", dest="normal_layer", type=float, default=0.05)
+    p.add_argument("--max-ar", dest="max_ar", type=float, default=1000.0, help="wake cells: dx / dy at the cut")
     p.set_defaults(fn=naca0012c)
     p = sub.add_parser("wedge")
     p.add_argument("out")
