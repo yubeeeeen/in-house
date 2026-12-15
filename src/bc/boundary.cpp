@@ -24,6 +24,7 @@ Type parseType(const std::string& s) {
     if (s == "symmetry") return Type::Symmetry;
     if (s == "noslip_wall" || s == "wall") return Type::NoSlipWall;
     if (s == "periodic") return Type::Periodic;
+    if (s == "cut" || s == "wake_cut") return Type::Cut;
     if (s == "dirichlet") return Type::Dirichlet;
     throw std::runtime_error("bc: unknown boundary type '" + s + "'");
 }
@@ -46,6 +47,7 @@ const char* name(Type t) {
         case Type::Symmetry: return "symmetry";
         case Type::NoSlipWall: return "noslip_wall";
         case Type::Periodic: return "periodic";
+        case Type::Cut: return "cut";
         case Type::Dirichlet: return "dirichlet";
     }
     return "?";
@@ -53,7 +55,8 @@ const char* name(Type t) {
 
 bool isClosed(const Conditions& c) {
     for (const auto& seg : c.segments)
-        if (!isWall(seg.type) && seg.type != Type::Symmetry && seg.type != Type::Periodic) return false;
+        if (!isWall(seg.type) && seg.type != Type::Symmetry && seg.type != Type::Periodic && seg.type != Type::Cut)
+            return false;
     return !c.segments.empty();
 }
 
@@ -92,6 +95,10 @@ int interiorCell(const StructuredMesh& m, Side s, int k, int layer) {
         case Side::JMax: return m.cell(k, m.nj - 1 - layer);
     }
     return -1;
+}
+
+int cutPartner(const StructuredMesh& m, Side s, int k, int layer) {
+    return s == Side::JMin ? m.cell(m.ni - 1 - k, layer) : m.cell(m.ni - 1 - k, m.nj - 1 - layer);
 }
 
 int ghostCell(const StructuredMesh& m, Side s, int k, int layer) {
@@ -139,6 +146,22 @@ void validate(const StructuredMesh& m, const Conditions& c) {
                 throw std::runtime_error("bc: periodic is supported in i only");
             if (seg.type == Type::Periodic && !m.periodicI)
                 throw std::runtime_error("bc: periodic boundary on a grid whose first and last i-lines differ");
+            if (seg.type == Type::Cut) {
+                if (s != Side::JMin && s != Side::JMax) throw std::runtime_error("bc: cut is supported on j-sides only");
+                // the mirrored range [ni - end, ni - begin) must be a cut of the same side, and the nodes must match
+                bool paired = false;
+                for (const auto& o : c.segments)
+                    if (o.side == s && o.type == Type::Cut && o.begin == m.ni - end &&
+                        (o.end < 0 ? m.ni : o.end) == m.ni - seg.begin)
+                        paired = true;
+                if (!paired) throw std::runtime_error("bc: cut segment without its mirrored partner range");
+                const int jn = s == Side::JMin ? 0 : m.nj;
+                Real scale = 0.0;
+                for (int k = seg.begin; k < end; ++k) scale = std::fmax(scale, norm(m.node(k + 1, jn) - m.node(k, jn)));
+                for (int k = seg.begin; k <= end; ++k)
+                    if (norm(m.node(k, jn) - m.node(m.ni - k, jn)) > 1e-8 * scale)
+                        throw std::runtime_error("bc: cut nodes do not coincide with their partners (node i, ni - i)");
+            }
             for (int k = seg.begin; k < end; ++k) ++count[k];
         }
         for (int k = 0; k < static_cast<int>(count.size()); ++k)
@@ -272,6 +295,7 @@ void apply(const StructuredMesh& m, const Conditions& c, const GasModel& gas, st
                         Wg = W[src];
                         break;
                     }
+                    case Type::Cut: Wg = W[cutPartner(m, seg.side, k, layer)]; break;
                     case Type::Dirichlet: Wg = c.dirichlet(m.centroid[gcell]); break;
                 }
                 W[gcell] = Wg;

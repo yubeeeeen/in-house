@@ -134,6 +134,7 @@ public:
     std::vector<Cons>& conservative() { return U_; }
     const std::vector<Prim>& primitive() const { return W_; }   // incl. ghost cells, valid after computeResidual
     const std::vector<Cons>& residual() const { return R_; }
+    const std::vector<Cons>& fluxJ() const { return Fj_; }  // j-face fluxes of the last residual (along Sj)
     const GasModel& gas() const { return gas_; }
     const viscous::Model& viscousModel() const { return visc_; }
     const bc::Conditions& conditions() const { return bcs_; }
@@ -224,6 +225,13 @@ private:
     std::vector<std::array<Real, 4>> nutCoef_;  // implicit neighbour coefficients of the nu~ system
     std::vector<Vec2> nutGrad_;
     Real nuInf_ = 0.0;
+    std::vector<int> ghostPartner_;  // cut ghosts: the interior cell they stand for (-1 otherwise)
+    // unknown that neighbour (i, j) couples to in implicit solves: the cell itself, the cell across a
+    // wake cut, or -1 (boundary ghost, held fixed)
+    int implicitNeighbour(int i, int j) const {
+        if (mesh_.interior(i, j)) return mesh_.cell(i, j);
+        return ghostPartner_[mesh_.cell(i, j)];
+    }
     Real lastCfl_ = 1.0;  // CFL of the last localTimeStep
     std::vector<std::array<std::array<Real, 4>, 4>> blockDiagInv_;                 // per cell
     std::vector<std::array<std::array<std::array<Real, 4>, 4>, 4>> blockOff_;      // per cell, neighbour k

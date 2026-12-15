@@ -86,6 +86,7 @@ if(CFD2D_BUILD_TESTS)
   target_include_directories(cfd2d_tests PRIVATE third_party verification)
   target_link_libraries(cfd2d_tests PRIVATE cfd2d_flux cfd2d_reconstruction cfd2d_parallel cfd2d_solver)
   target_compile_options(cfd2d_tests PRIVATE -Wall -Wextra)
+  target_compile_definitions(cfd2d_tests PRIVATE CFD2D_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   add_test(NAME unit COMMAND cfd2d_tests)
 
   # benchmark regression: one ctest per case in tests/regression/cases.json

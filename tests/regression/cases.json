@@ -577,5 +577,36 @@
     ],
     "rtol": 1e-07,
     "about": "solver: turbulent flat plate, loosely coupled LU-SGS + implicit nu~ update, 300 iterations"
+  },
+  "naca_cgrid_sa": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/naca_cgrid_sa.cfg",
+    "set": [
+      "max_iter=100"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "probes": [
+      [
+        4,
+        0
+      ],
+      [
+        24,
+        0
+      ],
+      [
+        44,
+        0
+      ],
+      [
+        24,
+        8
+      ]
+    ],
+    "about": "solver: NACA 0012 SA on a 48x16 C-grid, wake cut boundary, Newton-Krylov 100 steps"
   }
 }

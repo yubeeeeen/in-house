@@ -91,6 +91,7 @@ void FlowSolver::turbulenceGhosts() {
                     case bc::Type::Periodic:
                         v = nut_[seg.side == bc::Side::IMin ? m.cell(m.ni - 1 - layer, k) : m.cell(layer, k)];
                         break;
+                    case bc::Type::Cut: v = nut_[bc::cutPartner(m, seg.side, k, layer)]; break;
                     default: v = nut_[in]; break;  // symmetry, slip wall, outlets: zero normal gradient
                 }
                 nut_[g] = v;
@@ -128,6 +129,9 @@ void FlowSolver::saResidual() {
             sum = sum + 0.5 * (nut_[c] + nut_[m.cell(i, j + 1)]) * m.Sj[m.jface(i, j + 1)];
             nutGrad_[c] = (1.0 / m.volume[c]) * sum;
         }
+    for (int i = 0; i < m.ni; ++i)
+        for (int g : {m.cell(i, -1), m.cell(i, m.nj)})
+            if (ghostPartner_[g] >= 0) nutGrad_[g] = nutGrad_[ghostPartner_[g]];
     const int di[4] = {-1, 1, 0, 0}, dj[4] = {0, 0, -1, 1};
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
@@ -147,12 +151,12 @@ void FlowSolver::saResidual() {
                 const Real dd = norm(d);
                 const Vec2 e = (1.0 / dd) * d;
                 const bool interiorNb = m.interior(i + di[k], j + dj[k]);
-                const Vec2 gAvg = 0.5 * (nutGrad_[c] + (interiorNb ? nutGrad_[nb] : nutGrad_[c]));
+                const Vec2 gAvg = 0.5 * (nutGrad_[c] + (interiorNb || ghostPartner_[nb] >= 0 ? nutGrad_[nb] : nutGrad_[c]));
                 const Vec2 gf = gAvg + ((nut_[nb] - nut_[c]) / dd - dot(gAvg, e)) * e;
                 const Real D = turbulence::diffusivity(0.5 * (nut_[c] + nut_[nb]), 0.5 * (nuc + nuOf(nb))) / C::sigma;
                 R -= D * dot(gf, S);
                 const Real a = -conv + D * dot(S, S) / std::max(dot(S, d), 1e-300);
-                nutCoef_[c][k] = interiorNb ? a : 0.0;
+                nutCoef_[c][k] = interiorNb || ghostPartner_[nb] >= 0 ? a : 0.0;
                 jac += a;
             }
             // sources: vorticity magnitude from the mean-flow cell gradients
@@ -189,7 +193,7 @@ void FlowSolver::saSolve(const std::vector<Real>& rhs, std::vector<Real>& x, con
         const int c = m.cell(i, j);
         Real r = rhs[c];
         for (int k = 0; k < 4; ++k)
-            if (coef[c][k] != 0.0) r += coef[c][k] * x[m.cell(i + di[k], j + dj[k])];
+            if (coef[c][k] != 0.0) r += coef[c][k] * x[implicitNeighbour(i + di[k], j + dj[k])];
         x[c] = r / (m.volume[c] / (dtScale * dt_[c]) + jac[c]);
     };
     for (int s = 0; s < opt_.saSweeps; ++s) {

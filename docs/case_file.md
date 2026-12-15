@@ -72,6 +72,7 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `symmetry` | 대칭면: 거울상 |
 | `noslip_wall` | 점성 벽. `u=`, `v=`: 벽 병진 속도, `omega=`: (`cx`, `cy`) 중심 강체 회전 각속도(반시계 +), `T=`: 벽 온도(없으면 단열). 압력은 선형 외삽 |
 | `periodic` | i 방향만: O-격자(첫·마지막 i 격자선 일치) 또는 `periodic_i = true`인 병진 주기 채널 |
+| `cut` (`wake_cut`) | C-격자 후류 절단선. j 쪽만 가능. `jmin cut 0 n`과 `jmin cut ni-n ni`처럼 거울 구간 한 쌍으로 지정하고, 절점 (i, j0)와 (ni − i, j0)가 일치해야 함. ghost는 반대편 셀(기하 포함)이고, 예조건자도 양쪽을 결합함. 격자는 `make_grids.py naca0012c` |
 
 각 경계면은 정확히 한 번씩 지정되어야 한다(검사함). 벽(`slip_wall`, `noslip_wall`)이 힘 적분에 들어간다.
 

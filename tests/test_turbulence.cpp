@@ -4,6 +4,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <memory>
+#include <string>
 
 #include "mesh/structured_mesh.hpp"
 #include "solver/flow_solver.hpp"
@@ -139,4 +140,47 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
     MESSAGE("max |du| " << du << ", max |dnu~| / max nu~ " << dnut / nutMax);
     CHECK(du < 1e-8);
     CHECK(dnut < 1e-6 * nutMax);
+}
+
+TEST_CASE("wake cut (C-grid): ghosts are the cells across the cut, and the cut-face fluxes cancel") {
+    const auto m = mesh::readPlot3d(std::string(CFD2D_SOURCE_DIR) + "/tests/regression/solver/naca_c_small.p3d");
+    REQUIRE(m.ni == 48);
+    bc::Conditions c;
+    c.freeStream = {1.0, 0.15, 0.03, 1.0 / 1.4};
+    c.segments = {{bc::Side::JMin, 0, 8, bc::Type::Cut},
+                  {bc::Side::JMin, 8, 40, bc::Type::NoSlipWall},
+                  {bc::Side::JMin, 40, 48, bc::Type::Cut},
+                  {bc::Side::JMax, 0, -1, bc::Type::Farfield},
+                  {bc::Side::IMin, 0, -1, bc::Type::Farfield},
+                  {bc::Side::IMax, 0, -1, bc::Type::Farfield}};
+    viscous::Model v;
+    v.muRef = 0.15 / 1e4;
+    solver::Options o;
+    o.turbulence = true;
+    o.integrator = solver::Integrator::Newton;
+    o.recon.limiter = reconstruction::Limiter::VanAlbada;
+    solver::FlowSolver s(m, c, GasModel{1.4}, v, o);
+    // a smooth non-uniform state (so that slopes, gradients and the viscous flux are all non-trivial)
+    s.initialize([](Vec2 x) {
+        return Prim{1.0 + 0.05 * std::sin(x.x) * std::cos(x.y), 0.15 + 0.02 * std::cos(0.7 * x.y),
+                    0.03 + 0.01 * std::sin(0.5 * x.x + x.y), 1.0 / 1.4 * (1.0 + 0.03 * std::cos(x.x - x.y))};
+    });
+    s.computeResidual();
+    const auto& W = s.primitive();
+    const auto& F = s.fluxJ();
+    Real worst = 0.0, scale = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        // ghost (i, -1) = cell (ni-1-i, 0), geometry included
+        const int g = m.cell(i, -1), p = m.cell(47 - i, 0);
+        CHECK(W[g].rho == W[p].rho);
+        CHECK(W[g].u == W[p].u);
+        CHECK(s.mesh().centroid[g].x == s.mesh().centroid[p].x);
+        // the same physical face seen from both sides: equal and opposite fluxes (inviscid + viscous)
+        const Cons a = F[m.jface(i, 0)], b = F[m.jface(47 - i, 0)];
+        worst = std::max({worst, std::fabs(a.rho + b.rho), std::fabs(a.rhou + b.rhou), std::fabs(a.rhov + b.rhov),
+                          std::fabs(a.rhoE + b.rhoE)});
+        scale = std::max({scale, std::fabs(a.rhou), std::fabs(a.rhoE)});
+    }
+    MESSAGE("cut-face flux mismatch " << worst << " (flux scale " << scale << ")");
+    CHECK(worst < 1e-13 * scale);
 }

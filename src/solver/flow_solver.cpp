@@ -54,6 +54,20 @@ FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel g
     : mesh_(std::move(mesh)), bcs_(std::move(bcs)), gas_(gas), visc_(visc), opt_(opt) {
     bc::validate(mesh_, bcs_);
     closed_ = bc::isClosed(bcs_);
+    // C-grid wake cut: ghost cells are the cells across the cut (geometry included, so that face
+    // gradients and distances see the real neighbour)
+    ghostPartner_.assign(mesh_.cellCount(), -1);
+    for (const auto& seg : bcs_.segments) {
+        if (seg.type != bc::Type::Cut) continue;
+        const int end = seg.end < 0 ? bc::sideLength(mesh_, seg.side) : seg.end;
+        for (int k = seg.begin; k < end; ++k)
+            for (int layer = 0; layer < mesh::kGhost; ++layer) {
+                const int g = bc::ghostCell(mesh_, seg.side, k, layer), p = bc::cutPartner(mesh_, seg.side, k, layer);
+                ghostPartner_[g] = p;
+                mesh_.centroid[g] = mesh_.centroid[p];
+                mesh_.volume[g] = mesh_.volume[p];
+            }
+    }
     visc_.gamma = gas_.gamma;
     const int n = mesh_.cellCount();
     U_.assign(n, Cons{});
@@ -199,8 +213,9 @@ void FlowSolver::computeGradients() {
         grad_[m.cell(m.ni, j)] = grad_[m.cell(m.periodicI ? 0 : m.ni - 1, j)];
     }
     for (int i = 0; i < m.ni; ++i) {
-        grad_[m.cell(i, -1)] = grad_[m.cell(i, 0)];
-        grad_[m.cell(i, m.nj)] = grad_[m.cell(i, m.nj - 1)];
+        const int lo = m.cell(i, -1), hi = m.cell(i, m.nj);
+        grad_[lo] = grad_[ghostPartner_[lo] >= 0 ? ghostPartner_[lo] : m.cell(i, 0)];
+        grad_[hi] = grad_[ghostPartner_[hi] >= 0 ? ghostPartner_[hi] : m.cell(i, m.nj - 1)];
     }
 }
 
@@ -581,14 +596,17 @@ void FlowSolver::buildBlockJacobian() {
             return;
         }
         const Prim WL = W_[L], WR = W_[R];
-        if (inL) {
+        // across a wake cut the ghost stands for an interior cell: couple to it (the same physical face is
+        // visited again from the other side, which fills that cell's rows)
+        const bool cplL = inL || ghostPartner_[L] >= 0, cplR = inR || ghostPartner_[R] >= 0;
+        if (cplL && (inL || inR)) {
             const Mat4 JL = fdBlock([&](const Prim& W) { return flux::roeFlux(W, WR, S, gas_, roe); }, WL);
-            addTo(diag[L], JL, 1.0);
+            if (inL) addTo(diag[L], JL, 1.0);
             if (inR) addTo(blockOff_[R][kR], JL, -1.0);
         }
-        if (inR) {
+        if (cplR && (inL || inR)) {
             const Mat4 JR = fdBlock([&](const Prim& W) { return flux::roeFlux(WL, W, S, gas_, roe); }, WR);
-            addTo(diag[R], JR, -1.0);
+            if (inR) addTo(diag[R], JR, -1.0);
             if (inL) addTo(blockOff_[L][kL], JR, 1.0);
         }
     };
@@ -615,7 +633,7 @@ void FlowSolver::buildBlockJacobian() {
                     const Real mu = visc_.viscosity(viscous::temperature(f, gas_.gamma)) + muTFace(c, m.cell(i + di[k], j + dj[k]));
                     const Real lv = visFactor * mu / f.rho * dot(S, S) / m.volume[c];
                     sumV += lv;
-                    if (m.interior(i + di[k], j + dj[k]))
+                    if (implicitNeighbour(i + di[k], j + dj[k]) >= 0)
                         for (int r = 0; r < 4; ++r) blockOff_[c][k][r][r] -= lv;
                 }
             for (int r = 0; r < 4; ++r) diag[c][r][r] += m.volume[c] / dt_[c] + sumV;
@@ -631,8 +649,9 @@ void FlowSolver::blockSgs(const std::vector<Cons>& b, std::vector<Cons>& x, int 
         const int c = m.cell(i, j);
         Vec4 r{b[c].rho, b[c].rhou, b[c].rhov, b[c].rhoE};
         for (int k = 0; k < 4; ++k) {
-            if (!m.interior(i + di[k], j + dj[k])) continue;
-            const Cons& xn = x[m.cell(i + di[k], j + dj[k])];
+            const int nb = implicitNeighbour(i + di[k], j + dj[k]);
+            if (nb < 0) continue;
+            const Cons& xn = x[nb];
             r = sub(r, mul(blockOff_[c][k], Vec4{xn.rho, xn.rhou, xn.rhov, xn.rhoE}));
         }
         const Vec4 y = mul(blockDiagInv_[c], r);

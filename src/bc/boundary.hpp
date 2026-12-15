@@ -26,6 +26,7 @@ enum class Type {
     Symmetry,          // symmetry plane: mirror image of the interior state
     NoSlipWall,        // viscous wall, optional wall velocity, adiabatic or isothermal
     Periodic,          // i-direction only (O-grid or periodic channel); ghosts = cells on the other side
+    Cut,               // C-grid wake cut on a j-side: face k matches face ni-1-k of the same side; ghosts = those cells
     Dirichlet,         // ghost state from a function of position (verification)
 };
 
@@ -84,6 +85,8 @@ Vec2 wallVelocity(const Segment& seg, Vec2 x);
 // and the ghost cell `layer` cells outside (0 = first ghost layer).
 int interiorCell(const mesh::StructuredMesh& m, Side s, int k, int layer);
 int ghostCell(const mesh::StructuredMesh& m, Side s, int k, int layer);
+// Interior cell that a cut ghost (face k, layer) stands for: cell (ni-1-k, layer) on the same j-side.
+int cutPartner(const mesh::StructuredMesh& m, Side s, int k, int layer);
 
 // Check that every boundary face is covered exactly once; throws std::runtime_error otherwise.
 void validate(const mesh::StructuredMesh& m, const Conditions& c);

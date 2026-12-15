@@ -113,6 +113,69 @@ def naca0012(a):
     write_p3d(a.out, x, y)
 
 
+def naca0012c(a):
+    """C-grid: i runs from the lower wake outlet to the trailing edge, around the airfoil (lower surface,
+    leading edge, upper surface) and back along the upper wake; j from the surface / wake line outwards.
+    Node (i, 0) and node (ni - i, 0) coincide on the wake line (bc = jmin cut 0 n_wake, cut ni-n_wake ni)."""
+    nw, na, nj = a.nwake, a.nair, a.nj
+    # airfoil: cosine clustering at LE and TE, from TE (lower) to TE (upper), clockwise as for the O-grid
+    t = np.linspace(0.0, 2.0 * math.pi, na + 1)
+    xa = 0.5 * (1.0 + np.cos(t))
+    ya = -np.sign(np.sin(t)) * naca0012_y(xa)
+    ya[0] = ya[-1] = 0.0
+    # wake: from the TE to x = 1 + xfar, first spacing = airfoil spacing at the TE
+    ds_te = xa[0] - xa[1]
+    xw = 1.0 + geometric(nw, ds_te, a.xfar)
+    xs = np.concatenate([xw[::-1], xa[1:-1], xw])
+    ys = np.concatenate([np.zeros(nw + 1), ya[1:-1], np.zeros(nw + 1)])
+    ni = len(xs) - 1
+    # unit normals pointing away from the body (+j); on the lower wake -y, upper wake +y
+    dx, dy = np.gradient(xs), np.gradient(ys)
+    nrm = np.hypot(dx, dy)
+    nx, ny = -dy / nrm, dx / nrm
+    nx[: nw + 1], ny[: nw + 1] = 0.0, -1.0
+    nx[ni - nw :], ny[ni - nw :] = 0.0, 1.0
+    # near the sharp trailing edge the surface normals lean towards +x; clamp them to vertical so that
+    # the grid lines run parallel to the wake lines there instead of crossing them
+    nx[nw : ni - nw + 1] = np.minimum(nx[nw : ni - nw + 1], 0.0)
+    l = np.hypot(nx, ny)
+    nx, ny = nx / l, ny / l
+    # outer boundary: semicircle of radius R around (1, 0) in front, lines y = -R / +R behind. Airfoil nodes
+    # go to the angle halfway between their normal angle and their arc-length fraction (strictly monotonic,
+    # no coincident outer nodes where the clamped normals are parallel); wake nodes straight down / up.
+    R = a.radius
+    sa = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(xs[nw : ni - nw + 1]), np.diff(ys[nw : ni - nw + 1])))])
+    th_arc = -0.5 * math.pi - math.pi * sa / sa[-1]
+    th_nrm = np.unwrap(np.arctan2(ny[nw : ni - nw + 1], nx[nw : ni - nw + 1]))
+    th_nrm += 2 * math.pi * np.round((th_arc[0] - th_nrm[0]) / (2 * math.pi))
+    th = 0.5 * (th_arc + th_nrm)
+    xo = np.empty_like(xs)
+    yo = np.empty_like(xs)
+    xo[: nw + 1], yo[: nw + 1] = xs[: nw + 1], -R
+    xo[ni - nw :], yo[ni - nw :] = xs[ni - nw :], R
+    xo[nw : ni - nw + 1], yo[nw : ni - nw + 1] = 1.0 + R * np.cos(th), R * np.sin(th)
+    # lines: along the normal up to distance Dn from the wall (orthogonal boundary layer cells), then
+    # straight to the outer node
+    Dn = a.normal_layer
+    qx, qy = xs + Dn * nx, ys + Dn * ny
+    d = geometric(nj, a.wall, R)
+    x = np.empty((nj + 1, ni + 1))
+    y = np.empty_like(x)
+    for j, dist in enumerate(d):
+        if dist <= Dn:
+            x[j] = xs + dist * nx
+            y[j] = ys + dist * ny
+        else:
+            f = (dist - Dn) / (R - Dn)
+            x[j] = qx + f * (xo - qx)
+            y[j] = qy + f * (yo - qy)
+    # the wake cut: both sides share the j = 0 nodes exactly
+    x[0, ni - nw :] = x[0, nw::-1]
+    y[0, ni - nw :] = y[0, nw::-1]
+    write_p3d(a.out, x, y)
+    print(f"  {ni} x {nj} cells: wake {nw} cells per side (cut 0 {nw} and {ni - nw} {ni}), airfoil {na} cells")
+
+
 def wedge(a):
     xs = np.linspace(0.0, a.length, a.ni + 1)
     ramp = np.where(xs > a.corner, (xs - a.corner) * math.tan(math.radians(a.angle)), 0.0)
@@ -175,6 +238,16 @@ def main():
     p.add_argument("--blend", type=float, default=0.3)
     p.add_argument("--smooth", type=int, default=0)
     p.set_defaults(fn=naca0012)
+    p = sub.add_parser("naca0012c")
+    p.add_argument("out")
+    p.add_argument("--nair", type=int, default=256)
+    p.add_argument("--nwake", type=int, default=64)
+    p.add_argument("--nj", type=int, default=128)
+    p.add_argument("--radius", type=float, default=100.0)
+    p.add_argument("--xfar", type=float, default=100.0)
+    p.add_argument("--wall", type=float, default=2e-6)
+    p.add_argument("--normal-layer", dest="normal_layer", type=float, default=0.05)
+    p.set_defaults(fn=naca0012c)
     p = sub.add_parser("wedge")
     p.add_argument("out")
     p.add_argument("--ni", type=int, default=120)
