@@ -526,6 +526,10 @@ void FlowSolver::buildBlockJacobian() {
     blockOff_.assign(n, {});
     std::vector<Mat4> diag(n, Mat4{});
     const Real visFactor = std::max(4.0 / 3.0, gas_.gamma / visc_.prandtl);
+    // the low-Mach fix lowers the acoustic dissipation, and its first-order Jacobian is no longer
+    // diagonally dominant (block Gauss-Seidel diverges); the preconditioner uses the standard Roe flux
+    flux::RoeOptions roe = opt_.roe;
+    roe.lowMachFix = false;
     auto fdBlock = [&](const std::function<Cons(const Prim&)>& f, const Prim& W) {
         const Cons U = gas_.toConservative(W);
         const Cons F0 = f(W);
@@ -558,12 +562,12 @@ void FlowSolver::buildBlockJacobian() {
         }
         const Prim WL = W_[L], WR = W_[R];
         if (inL) {
-            const Mat4 JL = fdBlock([&](const Prim& W) { return flux::roeFlux(W, WR, S, gas_, opt_.roe); }, WL);
+            const Mat4 JL = fdBlock([&](const Prim& W) { return flux::roeFlux(W, WR, S, gas_, roe); }, WL);
             addTo(diag[L], JL, 1.0);
             if (inR) addTo(blockOff_[R][kR], JL, -1.0);
         }
         if (inR) {
-            const Mat4 JR = fdBlock([&](const Prim& W) { return flux::roeFlux(WL, W, S, gas_, opt_.roe); }, WR);
+            const Mat4 JR = fdBlock([&](const Prim& W) { return flux::roeFlux(WL, W, S, gas_, roe); }, WR);
             addTo(diag[R], JR, -1.0);
             if (inL) addTo(blockOff_[L][kL], JR, 1.0);
         }

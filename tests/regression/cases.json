@@ -521,5 +521,21 @@
       "residual"
     ],
     "about": "solver: wedge (minmod) as wedge, Newton-Krylov with the limiter frozen at a 1e-3 residual drop, converged to 1e-10"
+  },
+  "cylinder_lowmach_newton": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/cylinder_lowmach.cfg",
+    "set": [
+      "integrator=newton",
+      "cfl=50",
+      "max_iter=150",
+      "tol=1e-10"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: cylinder M = 0.1 with the low-Mach Roe fix, Newton-Krylov (preconditioner from the standard Roe flux), converged to 1e-10"
   }
 }
