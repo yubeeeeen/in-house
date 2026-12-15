@@ -823,7 +823,21 @@ int FlowSolver::newtonStep(Real cfl, bool firstOrder, Real* residualBefore) {
             const Real dp = std::fabs(p1 - W0.p) / W0.p;
             if (dp > opt_.newtonMaxChange) alpha *= opt_.newtonMaxChange / dp;
         }
-    if (alpha < 1.0) newtonCfl_ = std::max(cfl, 0.5 * newtonCfl_ * std::max(alpha, 0.1));
+    const Real alphaMean = alpha;
+    if (turb) {
+        // nu~: |d nu~| <= newtonMaxChangeTurb max(|nu~|, nu) (growth from the free-stream level takes
+        // several steps; without it a boundary-layer edge cell jumped by 1e9 nu on the NACA 0012)
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) {
+                const int c = m.cell(i, j);
+                const Real nu = visc_.viscosity(viscous::temperature(W_[c], gas_.gamma)) / W_[c].rho;
+                const Real lim = opt_.newtonMaxChangeTurb * std::max(std::fabs(nut_[c]), nu);
+                if (std::fabs(nutDelta_[c]) * alpha > lim) alpha = lim / std::fabs(nutDelta_[c]);
+            }
+    }
+    // CFL reduced only by the mean-flow limit: the nu~ limit is active for many steps while the boundary
+    // layer grows from the free-stream level, and reducing the CFL each time kept it at the floor
+    if (alphaMean < 1.0) newtonCfl_ = std::max(cfl, 0.5 * newtonCfl_ * std::max(alphaMean, 0.1));
     int bad = 0;
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {

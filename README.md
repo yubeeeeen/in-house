@@ -13,7 +13,8 @@
 | **reconstruction** | `src/reconstruction/muscl.hpp`, `muscl.cpp` | MUSCL 재구성, 리미터 3종, 원시/특성 변수 |
 | **mesh** | `src/mesh/structured_mesh.*` | 단일 블록 곡선 정렬 격자, ghost 2층, 면적 벡터·체적·중심, Plot3D 입출력, O-격자(주기) |
 | **bc** | `src/bc/boundary.*` | ghost 셀 경계조건: 원방(+점와류), 초음속 유입, 외삽, 정압 출구, 미끄럼 벽, 대칭, 점착 벽(이동·등온), 주기, Dirichlet |
-| **viscous** | `src/viscous/viscous.*` | 층류 점성 플럭스, Green–Gauss 셀 기울기 + 면 법선 보정, Sutherland |
+| **viscous** | `src/viscous/viscous.*` | 층류·난류(μ + μ_t) 점성 플럭스, Green–Gauss 셀 기울기 + 면 법선 보정, Sutherland |
+| **turbulence** | `src/turbulence/spalart_allmaras.*`, `src/solver/flow_solver_sa.cpp` | Spalart–Allmaras(SA, SA-noft2, SA-neg): 상수·소스 항, ν̃ 수송, 벽 거리, Newton 강결합 |
 | **solver** | `src/solver/flow_solver.*`, `case_setup.*` | 잔차(Roe + MUSCL − 점성 − 소스), 국소 Δt, RK4 / LU-SGS / 선 내재적 LU-SGS / Newton–Krylov(GMRES), FAS 다중격자(V/W), 벽 하중 |
 | **io** | `src/io/config.*`, `output.*` | 케이스 파일(`key = value`), VTK·CSV 출력 |
 | 실행 파일 | `src/app/main.cpp` | `cfd2d CASE.cfg [key=value ...]` — [케이스 파일 설명](docs/case_file.md) |

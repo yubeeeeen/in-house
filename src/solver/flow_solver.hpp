@@ -77,6 +77,7 @@ struct Options {
     Real newtonTolerance = 1e-2;   // relative linear tolerance (forcing term)
     Real newtonCflMax = 1e6;       // switched evolution relaxation: CFL *= r_prev / r, capped
     Real newtonMaxChange = 0.2;    // update damped to |d rho| / rho, |d p| / p <= this
+    Real newtonMaxChangeTurb = 1.0;  // and |d nu~| <= this max(|nu~|, nu)
     Real multigridDamping = 0.7;  // factor on the prolonged coarse-grid correction (< 1: robust with shocks)
 };
 

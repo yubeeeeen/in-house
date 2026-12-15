@@ -129,6 +129,7 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.nuTildeFarfield = cfg.getReal("nutilde_farfield", o.nuTildeFarfield);
     o.saSweeps = static_cast<int>(cfg.getInt("sa_sweeps", o.saSweeps));
     o.saCflMax = cfg.getReal("sa_cfl_max", o.saCflMax);
+    o.newtonMaxChangeTurb = cfg.getReal("newton_max_change_turb", o.newtonMaxChangeTurb);
     // strongly coupled SA: the block-diagonal preconditioner (mean flow | nu~) loses the coupling, and
     // GMRES stalls above CFL ~1e5 (verification/VALIDATION.md section 15)
     o.newtonCflMax = cfg.getReal("newton_cfl_max", o.turbulence ? 1e4 : o.newtonCflMax);

@@ -537,5 +537,45 @@
       "residual"
     ],
     "about": "solver: cylinder M = 0.1 with the low-Mach Roe fix, Newton-Krylov (preconditioner from the standard Roe flux), converged to 1e-10"
+  },
+  "turbulent_plate_sa": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/turbulent_plate.cfg",
+    "set": [
+      "max_iter=150"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "probes": [
+      [
+        20,
+        0
+      ],
+      [
+        40,
+        10
+      ],
+      [
+        60,
+        20
+      ]
+    ],
+    "about": "solver: turbulent flat plate (SA-noft2, M 0.2, Re 5e6), 68x48, strongly coupled Newton-Krylov, converged"
+  },
+  "turbulent_plate_sa_lusgs": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/turbulent_plate.cfg",
+    "set": [
+      "integrator=lusgs",
+      "cfl=20",
+      "max_iter=300",
+      "tol=0"
+    ],
+    "rtol": 1e-07,
+    "about": "solver: turbulent flat plate, loosely coupled LU-SGS + implicit nu~ update, 300 iterations"
   }
 }

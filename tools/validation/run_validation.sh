@@ -15,6 +15,8 @@ for s in "128 64 0.004" "256 128 0.002" "512 256 0.001"; do
   set -- $s; $G naca0012 naca0012_euler/naca_${1}x${2}.p3d --ni $1 --nj $2 --wall $3
 done
 $G plate flat_plate/plate_120x80.p3d
+for s in "68 48 12 1e-3 4e-6" "136 96 24 5e-4 2e-6" "272 192 48 2.5e-4 1e-6"; do set -- $s
+  $G plate turbulent_plate/plate_$1x$2.p3d --ni $1 --nj $2 --nup $3 --le $4 --wall $5 --x0 -0.33333 --length 2.0; done
 for n in 64 128 256; do $G cavity cavity/cavity_$n.p3d --n $n; done
 for s in "64 16" "128 32" "256 64"; do set -- $s; $G annulus taylor_couette/annulus_$1x$2.p3d --ni $1 --nj $2; done
 for s in "60 40" "120 80" "240 160"; do set -- $s; $G wedge expansion/corner_$1x$2.p3d --ni $1 --nj $2 --angle -10; done
@@ -32,6 +34,9 @@ for g in 128x64 256x128 512x256; do
   for c in subsonic transonic; do run naca0012_euler ${c}_$g $c.cfg "grid=plot3d naca_$g.p3d" max_iter=$it; done
 done
 run flat_plate plate case.cfg
+run turbulent_plate tplate_68 coarse.cfg
+run turbulent_plate tplate_136 case.cfg
+run turbulent_plate tplate_272 fine.cfg
 run cavity cavity_64 case.cfg "grid=plot3d cavity_64.p3d"
 run cavity cavity_128 case.cfg "grid=plot3d cavity_128.p3d"
 run cavity cavity_256 case.cfg "grid=plot3d cavity_256.p3d" max_iter=40000
@@ -68,4 +73,5 @@ $V/compare_wedge.py cases/wedge/wedge_cells.csv
 $V/panel_naca0012.py
 $V/naca0012_report.py --plot cases/naca0012_euler/cp.png
 $V/compare_plate.py cases/flat_plate/plate --re 1e5 --mach 0.2 --plot cases/flat_plate/plate.png
+$V/compare_turbulent_plate.py cases/turbulent_plate/tplate_{68,136,272}
 for n in 64 128 256; do $V/compare_cavity.py cases/cavity/cavity_${n}_cells.csv --lid 0.1 --plot cases/cavity/cavity_$n.png || true; done

@@ -37,10 +37,15 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `newton_pc_sweeps` | 2 | 예조건자의 대칭 Gauss–Seidel 횟수 |
 | `newton_krylov` | 30 | Newton 스텝당 최대 Krylov 벡터 수(재시작 없음) |
 | `newton_tol` | 1e-2 | GMRES 상대 허용치 |
-| `newton_cfl_max` | 1e6 | SER CFL 상한(CFL_n = CFL_(n−1) r_(n−1)/r_n, 스텝당 0.5–2배, 입력 `cfl`이 하한) |
+| `newton_cfl_max` | 1e6 (난류 1e4) | SER CFL 상한(CFL_n = CFL_(n−1) r_(n−1)/r_n, 스텝당 0.5–2배, 입력 `cfl`이 하한) |
 | `newton_max_change` | 0.2 | 한 스텝의 \|Δρ\|/ρ, \|Δp\|/p 상한(넘으면 ΔU 전체를 축소하고 CFL을 낮춤) |
 | `freeze_limiter` | 0 | 잔차/최대 잔차가 이 값 이하가 되면 리미터 동결: φ = 제한 기울기/중심 기울기를 저장하고 이후 φ·중심 기울기를 씀. 미분 불가능한 리미터(minmod) + Newton에 `1e-3` 권장. 0이면 끔 |
 | `freeze_stall` | 0 | 잔차가 이 반복 수 동안 최저치의 0.9배 아래로 내려가지 않으면(리미터 진동 정체) 동결. 동결 시점 잔차가 클수록 해 오차가 큼(VALIDATION 14절). 0이면 끔 |
+| `turbulence` | none | `none` / `sa`(ft2 포함) / `sa-noft2`. Spalart–Allmaras(SA-neg 분기, TMR note 1(c)의 S̃ 제한). `reynolds` 필요, `multigrid`와 함께 못 씀. `integrator = newton`이면 (U, ν̃)를 한 Newton 시스템으로 푼다(강결합), 그 밖에는 평균 유동 갱신 뒤 ν̃를 한 번 내재적으로 갱신(느슨한 결합) |
+| `nutilde_farfield` | 3 | 유입 경계와 초기값의 ν̃/ν∞ (TMR 권장 3) |
+| `prandtl_turb` | 0.9 | 난류 Prandtl 수 |
+| `sa_sweeps` | 2 | ν̃ 내재적 시스템(느슨한 결합)과 ν̃ 예조건자(강결합)의 대칭 Gauss–Seidel 횟수 |
+| `sa_cfl_max` | 0 | 느슨한 결합에서 ν̃ 갱신의 CFL 상한(0 = 평균 유동 CFL) |
 | `cfl`, `cfl_start`, `cfl_ramp` | 50 (rk4: 1.0), min(cfl,1), 100 | CFL을 `cfl_start`에서 `cfl_ramp` 반복 동안 선형으로 올림 |
 | `omega` | 1.0 | LU-SGS 분광 반경 이완 계수 |
 | `first_order_iter` | 0 | 처음 이 횟수만큼 1차로 계산한 뒤 MUSCL |
