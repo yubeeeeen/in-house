@@ -49,9 +49,9 @@ int main(int argc, char** argv) {
                 hist << mon.iteration << "," << mon.residual << "," << k.cl << "," << k.cd << "," << mon.rejected << ","
                      << mon.krylov << "\n";
                 if (mon.iteration % c.monitorEvery == 0)
-                    std::printf("iter %6ld  res %.4e  cl %.6f  cd %.6f%s%s\n", mon.iteration, mon.residual, k.cl, k.cd,
+                    std::printf("iter %6ld  res %.4e  cl %.6f  cd %.6f%s%s%s\n", mon.iteration, mon.residual, k.cl, k.cd,
                                 mon.krylov > 0 ? ("  krylov " + std::to_string(mon.krylov)).c_str() : "",
-                                mon.rejected ? "  (positivity limited)" : "");
+                                mon.rejected ? "  (positivity limited)" : "", mon.frozen ? "  [limiter frozen]" : "");
             }
             return true;
         });

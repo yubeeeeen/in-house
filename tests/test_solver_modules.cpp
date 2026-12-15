@@ -619,6 +619,41 @@ TEST_CASE("Newton-Krylov: same converged solution as LU-SGS, in a few tens of st
     CHECK(diff < 1e-9);
 }
 
+TEST_CASE("limiter freezing: the frozen residual equals the limited residual at the freezing state") {
+    // phi = s_limited / s_central is stored at the first residual evaluation after the trigger, and the
+    // slopes become phi * s_central; at the same state the residual must not change
+    auto make = [](Real freeze) {
+        bc::Conditions c;
+        c.freeStream = {1.0, 0.5, 0.0, 1.0 / 1.4};
+        c.segments = {{bc::Side::JMin, 0, -1, bc::Type::NoSlipWall, {}, 1.0},
+                      {bc::Side::IMin, 0, -1, bc::Type::Farfield},
+                      {bc::Side::IMax, 0, -1, bc::Type::Farfield},
+                      {bc::Side::JMax, 0, -1, bc::Type::Farfield}};
+        viscous::Model v;
+        v.muRef = 0.5 / 1000.0;
+        solver::Options o;
+        o.cfl = 20;
+        o.recon.limiter = reconstruction::Limiter::Minmod;
+        o.freezeLimiter = freeze;
+        auto s = std::make_unique<solver::FlowSolver>(mesh::cartesianMesh(16, 16, 0.0, 1.0, 0.0, 0.5, 1.0, 10.0), c,
+                                                      GasModel{1.4}, v, o);
+        s->initialize(c.freeStream);
+        return s;
+    };
+    // freezeLimiter = 1 triggers after the first iteration; both solvers are in the same state then
+    auto limited = make(0.0), frozen = make(1.0);
+    limited->iterate();
+    frozen->iterate();
+    CHECK_FALSE(frozen->limiterFrozen());
+    const Real r0 = limited->computeResidual();
+    const Real r1 = frozen->computeResidual();  // records phi
+    CHECK(frozen->limiterFrozen());
+    const Real r2 = frozen->computeResidual();  // phi * central slope
+    CHECK(r1 == doctest::Approx(r0).epsilon(1e-14));
+    CHECK(r2 == doctest::Approx(r0).epsilon(1e-12));
+    MESSAGE("limited " << r0 << ", frozen " << r2);
+}
+
 TEST_CASE("bc: characteristic pressure outlet imposes p_inf at the face") {
     // The ghost state lies on the outgoing characteristic of the interior state (p + rho a u_n and the
     // entropy carried out), so the face Riemann problem returns p_inf; with only p replaced in the

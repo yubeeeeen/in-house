@@ -118,6 +118,10 @@ void FlowSolver::initialize(const std::function<Prim(Vec2)>& W) {
     iter_ = 0;
     newtonCfl_ = 0.0;
     newtonResidualPrev_ = 0.0;
+    freeze_ = Freeze::Off;
+    freezeResidualMax_ = 0.0;
+    freezeResidualBest_ = 0.0;
+    freezeSinceBest_ = 0;
     massTarget_ = totalMass();
 }
 
@@ -194,18 +198,43 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
     const bool muscl = opt_.muscl && !firstOrder;
 
     if (muscl) {
+        reconstruction::MusclOptions central = opt_.recon;
+        central.limiter = reconstruction::Limiter::None;
+        const bool record = freeze_ == Freeze::Record, frozen = freeze_ == Freeze::Frozen;
+        if (record) {
+            phiI_.assign(m.cellCount(), Vec4{1, 1, 1, 1});
+            phiJ_.assign(m.cellCount(), Vec4{1, 1, 1, 1});
+        }
+        // limited slope, or (frozen) phi * central slope; record: phi = limited / central, in [0, 2]
+        auto slope = [&](const Prim& Wm, const Prim& W, const Prim& Wp, Vec2 n, Real h, Vec4& phi) {
+            if (frozen) {
+                Vec4 sc = reconstruction::cellSlope(Wm, W, Wp, n, h, gas_, central);
+                for (int q = 0; q < 4; ++q) sc[q] *= phi[q];
+                return sc;
+            }
+            const Vec4 s = reconstruction::cellSlope(Wm, W, Wp, n, h, gas_, opt_.recon);
+            if (record) {
+                const Vec4 sc = reconstruction::cellSlope(Wm, W, Wp, n, h, gas_, central);
+                const Real scale[4] = {W.rho, std::sqrt(gas_.gamma * W.p / W.rho), std::sqrt(gas_.gamma * W.p / W.rho), W.p};
+                for (int q = 0; q < 4; ++q)
+                    phi[q] = std::fabs(sc[q]) > 1e-12 * scale[q] ? std::clamp(s[q] / sc[q], 0.0, 2.0) : 1.0;
+            }
+            return s;
+        };
+        static Vec4 unused;
         for (int j = 0; j < m.nj; ++j)
             for (int i = -1; i <= m.ni; ++i) {
                 const int c = m.cell(i, j);
-                slopeI_[c] = reconstruction::cellSlope(W_[m.cell(i - 1, j)], W_[c], W_[m.cell(i + 1, j)],
-                                                       cellDirection(i, j, 0), std::sqrt(m.volume[c]), gas_, opt_.recon);
+                slopeI_[c] = slope(W_[m.cell(i - 1, j)], W_[c], W_[m.cell(i + 1, j)], cellDirection(i, j, 0),
+                                   std::sqrt(m.volume[c]), record || frozen ? phiI_[c] : unused);
             }
         for (int j = -1; j <= m.nj; ++j)
             for (int i = 0; i < m.ni; ++i) {
                 const int c = m.cell(i, j);
-                slopeJ_[c] = reconstruction::cellSlope(W_[m.cell(i, j - 1)], W_[c], W_[m.cell(i, j + 1)],
-                                                       cellDirection(i, j, 1), std::sqrt(m.volume[c]), gas_, opt_.recon);
+                slopeJ_[c] = slope(W_[m.cell(i, j - 1)], W_[c], W_[m.cell(i, j + 1)], cellDirection(i, j, 1),
+                                   std::sqrt(m.volume[c]), record || frozen ? phiJ_[c] : unused);
             }
+        if (record) freeze_ = Freeze::Frozen;
     }
     if (visc_.enabled()) computeGradients();
 
@@ -840,6 +869,20 @@ Monitor FlowSolver::iterate() {
     mon.rejected = cycle(cfl, firstOrder, &mon.residual);
     mon.krylov = lastKrylov_;
     if (!std::isfinite(mon.residual)) throw std::runtime_error("solver: residual is not finite (diverged)");
+    if (opt_.freezeLimiter > 0.0 && opt_.muscl && !firstOrder && freeze_ == Freeze::Off) {
+        // the limiter ratios of the next residual evaluation are stored (at the start of the next step)
+        freezeResidualMax_ = std::max(freezeResidualMax_, mon.residual);
+        if (mon.residual <= opt_.freezeLimiter * freezeResidualMax_) freeze_ = Freeze::Record;
+    }
+    if (opt_.freezeStall > 0 && opt_.muscl && !firstOrder && freeze_ == Freeze::Off) {
+        if (freezeResidualBest_ <= 0.0 || mon.residual < 0.9 * freezeResidualBest_) {
+            freezeResidualBest_ = mon.residual;
+            freezeSinceBest_ = 0;
+        } else if (++freezeSinceBest_ >= opt_.freezeStall) {
+            freeze_ = Freeze::Record;
+        }
+    }
+    mon.frozen = freeze_ != Freeze::Off;
     if (totalMassFixed()) {
         // u and T unchanged, rho and p scaled: selects the member of the steady family with the initial mass
         const Real f = massTarget_ / totalMass();

@@ -119,6 +119,8 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.newtonTolerance = cfg.getReal("newton_tol", o.newtonTolerance);
     o.newtonCflMax = cfg.getReal("newton_cfl_max", o.newtonCflMax);
     o.newtonMaxChange = cfg.getReal("newton_max_change", o.newtonMaxChange);
+    o.freezeLimiter = cfg.getReal("freeze_limiter", o.freezeLimiter);
+    o.freezeStall = static_cast<int>(cfg.getInt("freeze_stall", o.freezeStall));
     o.cfl = cfg.getReal("cfl", o.integrator == Integrator::RK4 ? 1.0 : 50.0);
     o.cflStart = cfg.getReal("cfl_start", std::min(o.cfl, 1.0));
     o.cflRampIterations = static_cast<int>(cfg.getInt("cfl_ramp", 100));

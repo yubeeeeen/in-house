@@ -40,6 +40,12 @@ enum class Integrator { RK4, LUSGS, LineImplicit, Newton };  // LineImplicit: LU
 
 struct Options {
     bool muscl = true;                     // false: first-order (piecewise constant)
+    // limiter freezing: once residual / max residual <= freezeLimiter, the limiter ratios phi = s / s_central
+    // of every cell and direction are stored and the slopes become phi * s_central (0 = off)
+    Real freezeLimiter = 0.0;
+    // or once the residual has not reached a new minimum (10 % below the best so far) for this many
+    // iterations: a limiter limit cycle (0 = off)
+    int freezeStall = 0;
     reconstruction::MusclOptions recon{};  // limiter, variables, Venkatakrishnan K
     flux::RoeOptions roe{};
     Integrator integrator = Integrator::LUSGS;
@@ -74,6 +80,7 @@ struct Monitor {
     Real residual = 0.0;   // RMS of R_rho / V
     int rejected = 0;      // cells whose update was halved to zero (positivity)
     int krylov = 0;        // Newton-Krylov: Krylov vectors of this step
+    bool frozen = false;   // limiter frozen
 };
 
 // Integrated wall loads and per-face surface data (all wall segments).
@@ -127,6 +134,7 @@ public:
     Options& options() { return opt_; }
     long residualEvaluations() const { return evals_; }
     int lastKrylovIterations() const { return lastKrylov_; }
+    bool limiterFrozen() const { return freeze_ == Freeze::Frozen; }
     Real totalMass() const;  // sum of rho V over the interior cells
     bool totalMassFixed() const { return closed_ && opt_.fixTotalMass && massTarget_ > 0.0; }
     int multigridLevels() const { return coarse_ ? 1 + coarse_->multigridLevels() : 1; }
@@ -166,6 +174,10 @@ private:
     int fi_ = 1, fj_ = 1;  // coarsening factors to coarse_ (2, or 1 for semi-coarsening)
     std::vector<Prim> W_;
     std::vector<reconstruction::Vec4> slopeI_, slopeJ_;
+    std::vector<reconstruction::Vec4> phiI_, phiJ_;  // frozen limiter ratios
+    enum class Freeze { Off, Record, Frozen } freeze_ = Freeze::Off;
+    Real freezeResidualMax_ = 0.0, freezeResidualBest_ = 0.0;
+    long freezeSinceBest_ = 0;
     std::vector<viscous::Gradient> grad_;
     std::vector<Cons> Fi_, Fj_;
     std::vector<char> wallI_, wallJ_;   // per i-/j-face: 0 none, 1 adiabatic, 2 isothermal, 3 slip wall

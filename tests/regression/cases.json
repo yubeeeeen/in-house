@@ -505,5 +505,21 @@
       "residual"
     ],
     "about": "solver: flat plate as flat_plate, Newton-Krylov, converged to 1e-10"
+  },
+  "wedge_newton_frozen": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/wedge.cfg",
+    "set": [
+      "integrator=newton",
+      "freeze_limiter=1e-3",
+      "max_iter=150",
+      "tol=1e-10"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: wedge (minmod) as wedge, Newton-Krylov with the limiter frozen at a 1e-3 residual drop, converged to 1e-10"
   }
 }
