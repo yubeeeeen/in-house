@@ -35,7 +35,7 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `integrator` | lusgs | `lusgs` / `line` / `newton` / `rk4`. `line`: LU-SGS의 선 내재적 변형. j선(보통 벽 수직)마다 같은 1차 Jacobian(½(A − ωλI) − λ_v I, A는 해석적 플럭스 Jacobian)의 블록 삼중대각 시스템을 풀고, i 방향은 LU-SGS처럼 행렬 없이 대칭 Gauss–Seidel. 종횡비가 큰 점성 격자용. `newton`: 의사 과도 Newton–Krylov(GMRES, 차분 Jacobian–벡터 곱, 1차 Roe 블록 Jacobian 예조건). 비점성·점성 외부 유동에서 가장 빠름. 미분 불가능한 리미터(minmod)는 `freeze_limiter`와 함께 씀. `multigrid`와 함께 못 씀 |
 | `newton_pc` | block | Newton 예조건자: `block`(1차 Roe 블록 Jacobian, 블록 대칭 Gauss–Seidel. `low_mach_fix`가 켜져 있어도 표준 Roe로 만듦) / `lusgs` / `line`(선형화한 LU-SGS / 선 내재적 스윕) |
 | `newton_pc_sweeps` | 2 | 예조건자의 대칭 Gauss–Seidel 횟수 |
-| `newton_krylov` | 30 | Newton 스텝당 최대 Krylov 벡터 수(재시작 없음) |
+| `newton_krylov` | 30 | Newton 스텝당 최대 Krylov 벡터 수(재시작 없음). 30을 매 스텝 다 쓰면서 잔차가 멈추면 60으로 올림. C-격자 SA와 천음속 512 × 256이 60에서 수렴함. 메모리는 셀 수 × 벡터 수 × 2 × 40 B |
 | `newton_tol` | 1e-2 | GMRES 상대 허용치 |
 | `newton_cfl_max` | 1e6 (난류 1e4) | SER CFL 상한(CFL_n = CFL_(n−1) r_(n−1)/r_n, 스텝당 0.5–2배, 입력 `cfl`이 하한) |
 | `newton_max_change` | 0.2 | 한 스텝의 \|Δρ\|/ρ, \|Δp\|/p 상한(넘으면 ΔU 전체를 축소하고 CFL을 낮춤) |
