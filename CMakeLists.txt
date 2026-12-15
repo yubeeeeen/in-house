@@ -44,7 +44,7 @@ target_compile_options(cfd2d_reconstruction PRIVATE -Wall -Wextra -Wpedantic)
 # structured-grid flow solver: mesh, boundary conditions, viscous flux, residual / time stepping, I/O
 add_library(cfd2d_solver
   src/mesh/structured_mesh.cpp src/bc/boundary.cpp src/viscous/viscous.cpp src/turbulence/spalart_allmaras.cpp
-  src/solver/flow_solver.cpp src/solver/case_setup.cpp src/io/config.cpp src/io/output.cpp)
+  src/solver/flow_solver.cpp src/solver/flow_solver_sa.cpp src/solver/case_setup.cpp src/io/config.cpp src/io/output.cpp)
 target_include_directories(cfd2d_solver PUBLIC src)
 target_link_libraries(cfd2d_solver PUBLIC cfd2d_flux cfd2d_reconstruction)
 target_compile_options(cfd2d_solver PRIVATE -Wall -Wextra -Wpedantic)

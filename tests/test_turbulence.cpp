@@ -4,6 +4,8 @@
 #include <cmath>
 #include <initializer_list>
 
+#include "mesh/structured_mesh.hpp"
+#include "solver/flow_solver.hpp"
 #include "turbulence/spalart_allmaras.hpp"
 
 using namespace cfd2d;
@@ -57,4 +59,42 @@ TEST_CASE("SA: S~ limiting (TMR note 1(c)) keeps S~ positive and continuous at S
     const Real a = turbulence::source(nut, nu, Sswitch * (1.0 + 1e-9), d, false);
     const Real b = turbulence::source(nut, nu, Sswitch * (1.0 - 1e-9), d, false);
     CHECK(std::fabs(a - b) < 1e-6 * std::fabs(a));
+}
+
+TEST_CASE("SA in the solver: wall distance, wall boundary condition, uniform flow without walls effects") {
+    // channel half: no-slip wall at y = 0 (from x = 0.25), symmetry before it, farfield elsewhere
+    bc::Conditions c;
+    c.freeStream = {1.0, 0.2, 0.0, 1.0 / 1.4};
+    c.segments = {{bc::Side::JMin, 0, 4, bc::Type::Symmetry},
+                  {bc::Side::JMin, 4, -1, bc::Type::NoSlipWall},
+                  {bc::Side::IMin, 0, -1, bc::Type::Farfield},
+                  {bc::Side::IMax, 0, -1, bc::Type::Farfield},
+                  {bc::Side::JMax, 0, -1, bc::Type::Farfield}};
+    viscous::Model v;
+    v.muRef = 0.2 / 1e5;
+    solver::Options o;
+    o.turbulence = true;
+    o.integrator = solver::Integrator::LUSGS;
+    o.cfl = 20;
+    const auto m = mesh::cartesianMesh(16, 12, 0.0, 1.0, 0.0, 0.5);
+    solver::FlowSolver s(m, c, GasModel{1.4}, v, o);
+    s.initialize(c.freeStream);
+    // wall distance: y above the wall, distance to the leading-edge point (0.25, 0) upstream of it
+    for (int j = 0; j < 12; ++j)
+        for (int i = 0; i < 16; ++i) {
+            const int k = m.cell(i, j);
+            const Vec2 x = m.centroid[k];
+            const Real d = x.x >= 0.25 ? x.y : std::hypot(x.x - 0.25, x.y);
+            CHECK(s.wallDistance()[k] == doctest::Approx(d).epsilon(1e-12));
+        }
+    // initial nu~ = 3 nu_inf, so mu_t = rho nu~ fv1(3) in the interior
+    const Real nu = v.muRef;
+    CHECK(s.nuTilde()[m.cell(3, 3)] == doctest::Approx(3.0 * nu));
+    CHECK(s.eddyViscosity()[m.cell(3, 3)] == doctest::Approx(3.0 * nu * turbulence::fv1(3.0)));
+    for (int n = 0; n < 50; ++n) s.iterate();
+    // no-slip wall ghosts mirror nu~ (nu~ = 0 on the wall face); symmetry ghosts copy it
+    for (int i = 0; i < 16; ++i) {
+        const Real in = s.nuTilde()[m.cell(i, 0)], g = s.nuTilde()[m.cell(i, -1)];
+        CHECK(g == doctest::Approx(i >= 4 ? -in : in));
+    }
 }

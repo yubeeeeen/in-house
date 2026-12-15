@@ -94,6 +94,11 @@ FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel g
             (iSide ? wallVelI_ : wallVelJ_)[f] = uw;
         }
     }
+    if (opt_.turbulence) {
+        if (!visc_.enabled()) throw std::runtime_error("solver: turbulence needs a viscous flow (reynolds)");
+        if (opt_.multigridLevels > 1) throw std::runtime_error("solver: turbulence does not combine with multigrid yet");
+        initTurbulence();
+    }
     fi_ = mesh::coarseningFactor(mesh_.ni);
     fj_ = mesh::coarseningFactor(mesh_.nj);
     if (opt_.multigridLevels > 1 && fi_ * fj_ > 1 && bc::canCoarsen(bcs_, fi_, fj_)) {
@@ -118,6 +123,14 @@ void FlowSolver::initialize(const std::function<Prim(Vec2)>& W) {
     iter_ = 0;
     newtonCfl_ = 0.0;
     newtonResidualPrev_ = 0.0;
+    if (opt_.turbulence) {
+        // nu~ = nuTildeFarfield nu_inf everywhere; mu_t of the initial state
+        for (int j = 0; j < mesh_.nj; ++j)
+            for (int i = 0; i < mesh_.ni; ++i) nut_[mesh_.cell(i, j)] = opt_.nuTildeFarfield * nuInf_;
+        primitivesAndGhosts(U_);
+        turbulenceGhosts();
+        updateEddyViscosity();
+    }
     freeze_ = Freeze::Off;
     freezeResidualMax_ = 0.0;
     freezeResidualBest_ = 0.0;
@@ -251,7 +264,7 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
         }
         if (visc_.enabled()) {
             const auto gf = viscous::faceGradient(W_[L], W_[Rc], grad_[L], grad_[Rc], m.centroid[L], m.centroid[Rc], gas_.gamma);
-            Cons Fv = viscous::viscousFlux(W_[L], W_[Rc], gf, S, visc_);
+            Cons Fv = viscous::viscousFlux(W_[L], W_[Rc], gf, S, visc_, (wall == 1 || wall == 2) ? 0.0 : muTFace(L, Rc));
             if (wall == 1) {
                 // adiabatic wall: no heat flux. The face gradient of T on a skewed wall face picks up
                 // tangential components even though the ghost T equals the interior T.
@@ -313,6 +326,7 @@ Real FlowSolver::computeResidual() {
 
 void FlowSolver::localTimeStep(Real cfl) {
     const auto& m = mesh_;
+    lastCfl_ = cfl;
     const Real visFactor = std::max(4.0 / 3.0, gas_.gamma / visc_.prandtl);
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
@@ -324,7 +338,7 @@ void FlowSolver::localTimeStep(Real cfl) {
             const Real lc = std::fabs(W.u * Si.x + W.v * Si.y) + a * norm(Si) + std::fabs(W.u * Sj.x + W.v * Sj.y) + a * norm(Sj);
             Real lv = 0.0;
             if (visc_.enabled()) {
-                const Real mu = visc_.viscosity(viscous::temperature(W, gas_.gamma));
+                const Real mu = visc_.viscosity(viscous::temperature(W, gas_.gamma)) + (opt_.turbulence ? muT_[c] : 0.0);
                 lv = visFactor * mu / W.rho * (dot(Si, Si) + dot(Sj, Sj)) / m.volume[c];
             }
             dt_[c] = cfl * m.volume[c] / (lc + 4.0 * lv);
@@ -356,7 +370,7 @@ void FlowSolver::implicitSolve(const std::vector<Cons>& rhsIn, std::vector<Cons>
                 lambda_[c][k] = std::fabs(f.u * S.x + f.v * S.y) + gas_.soundSpeed(f) * norm(S);
                 lambdaV_[c][k] = 0.0;
                 if (visc_.enabled()) {
-                    const Real mu = visc_.viscosity(viscous::temperature(f, gas_.gamma));
+                    const Real mu = visc_.viscosity(viscous::temperature(f, gas_.gamma)) + muTFace(c, m.cell(i + di[k], j + dj[k]));
                     lambdaV_[c][k] = visFactor * mu / f.rho * dot(S, S) / m.volume[c];
                 }
                 sum += lambda_[c][k];
@@ -592,7 +606,8 @@ void FlowSolver::buildBlockJacobian() {
                     const Vec2 S = k == 0 ? m.Si[m.iface(i, j)] : k == 1 ? m.Si[m.iface(i + 1, j)]
                                  : k == 2 ? m.Sj[m.jface(i, j)] : m.Sj[m.jface(i, j + 1)];
                     const Prim f = average(W_[c], W_[m.cell(i + di[k], j + dj[k])]);
-                    const Real lv = visFactor * visc_.viscosity(viscous::temperature(f, gas_.gamma)) / f.rho * dot(S, S) / m.volume[c];
+                    const Real mu = visc_.viscosity(viscous::temperature(f, gas_.gamma)) + muTFace(c, m.cell(i + di[k], j + dj[k]));
+                    const Real lv = visFactor * mu / f.rho * dot(S, S) / m.volume[c];
                     sumV += lv;
                     if (m.interior(i + di[k], j + dj[k]))
                         for (int r = 0; r < 4; ++r) blockOff_[c][k][r][r] -= lv;
@@ -887,6 +902,7 @@ Monitor FlowSolver::iterate() {
         }
     }
     mon.frozen = freeze_ != Freeze::Off;
+    if (opt_.turbulence) mon.turbResidual = turbulenceStep();
     if (totalMassFixed()) {
         // u and T unchanged, rho and p scaled: selects the member of the steady family with the initial mass
         const Real f = massTarget_ / totalMass();
@@ -898,7 +914,7 @@ Monitor FlowSolver::iterate() {
 }
 
 long FlowSolver::run(long maxIter, Real relTol, Real absTol, const std::function<bool(const Monitor&)>& onIteration) {
-    Real first = -1.0;
+    Real first = -1.0, firstT = -1.0;
     long n = 0;
     while (n < maxIter) {
         const Monitor mon = iterate();
@@ -907,8 +923,11 @@ long FlowSolver::run(long maxIter, Real relTol, Real absTol, const std::function
         // wall or a body force starts with R_rho = 0 or round-off), reset when the scheme switches to MUSCL
         if (opt_.firstOrderIterations > 0 && mon.iteration == opt_.firstOrderIterations) first = mon.residual;
         else first = std::max(first, mon.residual);
+        firstT = std::max(firstT, mon.turbResidual);
         if (onIteration && !onIteration(mon)) break;
-        if ((absTol > 0.0 && mon.residual <= absTol) || (first > 0.0 && mon.residual / first <= relTol)) break;
+        // turbulence: the nu~ residual must have dropped by relTol as well
+        const bool turbDone = !opt_.turbulence || firstT <= 0.0 || mon.turbResidual / firstT <= relTol;
+        if (turbDone && ((absTol > 0.0 && mon.residual <= absTol) || (first > 0.0 && mon.residual / first <= relTol))) break;
     }
     computeResidual();  // leave primitives, ghosts and gradients consistent with the final state
     return n;

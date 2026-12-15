@@ -90,6 +90,7 @@ CaseSetup setupCase(const io::Config& cfg) {
     visc.muRef = re > 0.0 ? c.refVelocity * c.refLength / re : 0.0;
     visc.prandtl = cfg.getReal("prandtl", 0.72);
     visc.sutherland = cfg.getBool("sutherland", false);
+    visc.prandtlTurb = cfg.getReal("prandtl_turb", visc.prandtlTurb);
     if (cfg.has("sutherland_s")) visc.sutherlandS = cfg.getReal("sutherland_s", visc.sutherlandS);
 
     Options o;
@@ -121,6 +122,13 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.newtonMaxChange = cfg.getReal("newton_max_change", o.newtonMaxChange);
     o.freezeLimiter = cfg.getReal("freeze_limiter", o.freezeLimiter);
     o.freezeStall = static_cast<int>(cfg.getInt("freeze_stall", o.freezeStall));
+    const std::string turb = cfg.get("turbulence", "none");
+    if (turb != "none" && turb != "sa" && turb != "sa-noft2") throw std::runtime_error("config: turbulence = none | sa | sa-noft2");
+    o.turbulence = turb != "none";
+    o.saFt2 = turb == "sa";
+    o.nuTildeFarfield = cfg.getReal("nutilde_farfield", o.nuTildeFarfield);
+    o.saSweeps = static_cast<int>(cfg.getInt("sa_sweeps", o.saSweeps));
+    o.saCflMax = cfg.getReal("sa_cfl_max", o.saCflMax);
     o.cfl = cfg.getReal("cfl", o.integrator == Integrator::RK4 ? 1.0 : 50.0);
     o.cflStart = cfg.getReal("cfl_start", std::min(o.cfl, 1.0));
     o.cflRampIterations = static_cast<int>(cfg.getInt("cfl_ramp", 100));

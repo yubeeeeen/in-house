@@ -54,14 +54,17 @@ void writeCells(const std::string& path, const solver::FlowSolver& s) {
     const auto& m = s.mesh();
     const auto& W = s.primitive();
     auto out = openOut(path);
-    out << "i,j,x,y,rho,u,v,p,res_rho\n";
+    const bool turb = s.turbulent();
+    out << "i,j,x,y,rho,u,v,p,res_rho" << (turb ? ",nut,mut,wall_distance" : "") << "\n";
     const auto& R = s.residual();
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
             const int c = m.cell(i, j);
             const Prim& w = W[c];
             out << i << "," << j << "," << m.centroid[c].x << "," << m.centroid[c].y << "," << w.rho << "," << w.u << ","
-                << w.v << "," << w.p << "," << R[c].rho / m.volume[c] << "\n";
+                << w.v << "," << w.p << "," << R[c].rho / m.volume[c];
+            if (turb) out << "," << s.nuTilde()[c] << "," << s.eddyViscosity()[c] << "," << s.wallDistance()[c];
+            out << "\n";
         }
 }
 

@@ -43,6 +43,12 @@ struct Options {
     // limiter freezing: once residual / max residual <= freezeLimiter, the limiter ratios phi = s / s_central
     // of every cell and direction are stored and the slopes become phi * s_central (0 = off)
     Real freezeLimiter = 0.0;
+    // Spalart-Allmaras turbulence (loosely coupled: one implicit nu~ update after each mean-flow step)
+    bool turbulence = false;
+    bool saFt2 = false;               // ft2 term (SA); off = SA-noft2
+    Real nuTildeFarfield = 3.0;       // nu~ / nu at inflow boundaries and initially (TMR: 3)
+    int saSweeps = 2;                 // symmetric Gauss-Seidel sweeps of the nu~ system
+    Real saCflMax = 0.0;              // CFL cap of the nu~ update (0 = the mean-flow CFL)
     // or once the residual has not reached a new minimum (10 % below the best so far) for this many
     // iterations: a limiter limit cycle (0 = off)
     int freezeStall = 0;
@@ -81,6 +87,7 @@ struct Monitor {
     int rejected = 0;      // cells whose update was halved to zero (positivity)
     int krylov = 0;        // Newton-Krylov: Krylov vectors of this step
     bool frozen = false;   // limiter frozen
+    Real turbResidual = 0.0;  // rms of the nu~ residual / volume (turbulence only)
 };
 
 // Integrated wall loads and per-face surface data (all wall segments).
@@ -135,6 +142,10 @@ public:
     long residualEvaluations() const { return evals_; }
     int lastKrylovIterations() const { return lastKrylov_; }
     bool limiterFrozen() const { return freeze_ == Freeze::Frozen; }
+    bool turbulent() const { return opt_.turbulence; }
+    const std::vector<Real>& nuTilde() const { return nut_; }      // per cell incl. ghosts
+    const std::vector<Real>& eddyViscosity() const { return muT_; }
+    const std::vector<Real>& wallDistance() const { return wallDist_; }
     Real totalMass() const;  // sum of rho V over the interior cells
     bool totalMassFixed() const { return closed_ && opt_.fixTotalMass && massTarget_ > 0.0; }
     int multigridLevels() const { return coarse_ ? 1 + coarse_->multigridLevels() : 1; }
@@ -151,6 +162,12 @@ private:
     int smooth(Real cfl, bool firstOrder, Real* residualBefore);  // one RK or LU-SGS step
     int newtonStep(Real cfl, bool firstOrder, Real* residualBefore);
     Real dotInterior(const std::vector<Cons>& a, const std::vector<Cons>& b) const;
+    // Spalart-Allmaras (flow_solver_sa.cpp)
+    void initTurbulence();
+    void turbulenceGhosts();
+    void updateEddyViscosity();       // mu_t from nu~ and W_ (incl. ghosts)
+    Real turbulenceStep();            // one implicit nu~ update with dt_; returns the rms residual before it
+    Real muTFace(int a, int b) const { return opt_.turbulence ? 0.5 * (muT_[a] + muT_[b]) : 0.0; }
     void approximateOperator(const std::vector<Cons>& x, std::vector<Cons>& y);  // y = (D + offdiag) x, linear
     void preconditioner(const std::vector<Cons>& b, std::vector<Cons>& x, bool prepare);
     void buildBlockJacobian();  // first-order Roe Jacobian blocks at U_ (uses W_ and dt_)
@@ -193,6 +210,11 @@ private:
     int lastKrylov_ = 0;
     std::vector<std::vector<Cons>> krylovV_, krylovZ_;
     std::vector<Cons> Upert_, Rpert_, pcR_, pcX_;
+    std::vector<Real> nut_, muT_, wallDist_, nutRes_, nutDiag_, nutDelta_;
+    std::vector<std::array<Real, 4>> nutCoef_;  // implicit neighbour coefficients of the nu~ system
+    std::vector<Vec2> nutGrad_;
+    Real nuInf_ = 0.0;
+    Real lastCfl_ = 1.0;  // CFL of the last localTimeStep
     std::vector<std::array<std::array<Real, 4>, 4>> blockDiagInv_;                 // per cell
     std::vector<std::array<std::array<std::array<Real, 4>, 4>, 4>> blockOff_;      // per cell, neighbour k
     long iter_ = 0;

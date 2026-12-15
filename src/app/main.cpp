@@ -1,4 +1,4 @@
-// cfd2d: steady Euler / laminar Navier-Stokes on a structured grid.
+// cfd2d: steady Euler / laminar Navier-Stokes / RANS (SA) on a structured grid.
 //
 //   cfd2d CASE.cfg [key=value ...]
 //
@@ -17,6 +17,14 @@
 
 using namespace cfd2d;
 
+namespace {
+std::string fmtE(double v) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%.4e", v);
+    return b;
+}
+}  // namespace
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: %s CASE.cfg [key=value ...]\n", argv[0]);
@@ -31,10 +39,10 @@ int main(int argc, char** argv) {
         auto& s = *c.solver;
         const std::string base = c.output.front() == '/' ? c.output : cfg.directory() + "/" + c.output;
         std::ofstream hist(base + "_history.csv");
-        hist << "iter,residual,cl,cd,rejected,krylov\n";
+        hist << "iter,residual,cl,cd,rejected,krylov,turb_residual\n";
         const bool hasWalls = !s.loads(c.momentPoint).surface.empty();
         std::printf("grid %d x %d cells, mach %.4g, alpha %.4g, %s\n", s.mesh().ni, s.mesh().nj, c.mach, c.alphaDeg,
-                    s.viscousModel().enabled() ? "laminar Navier-Stokes" : "Euler");
+                    s.turbulent() ? "RANS (Spalart-Allmaras)" : s.viscousModel().enabled() ? "laminar Navier-Stokes" : "Euler");
         if (s.multigridLevels() > 1) std::printf("multigrid: %d levels\n", s.multigridLevels());
         if (s.totalMassFixed()) std::printf("closed domain: total mass fixed at %.10g\n", s.totalMass());
         const auto t0 = std::chrono::steady_clock::now();
@@ -47,9 +55,10 @@ int main(int argc, char** argv) {
                 solver::Coefficients k{0, 0, 0};
                 if (hasWalls) k = solver::coefficients(s.loads(c.momentPoint), c);
                 hist << mon.iteration << "," << mon.residual << "," << k.cl << "," << k.cd << "," << mon.rejected << ","
-                     << mon.krylov << "\n";
+                     << mon.krylov << "," << mon.turbResidual << "\n";
                 if (mon.iteration % c.monitorEvery == 0)
-                    std::printf("iter %6ld  res %.4e  cl %.6f  cd %.6f%s%s%s\n", mon.iteration, mon.residual, k.cl, k.cd,
+                    std::printf("iter %6ld  res %.4e%s  cl %.6f  cd %.6f%s%s%s\n", mon.iteration, mon.residual,
+                                s.turbulent() ? ("  nut " + fmtE(mon.turbResidual)).c_str() : "", k.cl, k.cd,
                                 mon.krylov > 0 ? ("  krylov " + std::to_string(mon.krylov)).c_str() : "",
                                 mon.rejected ? "  (positivity limited)" : "", mon.frozen ? "  [limiter frozen]" : "");
             }

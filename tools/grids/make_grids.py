@@ -129,10 +129,10 @@ def cavity(a):
 
 
 def plate(a):
-    # x: [x0, 1], the plate starts at x = 0; clustered towards the leading edge from both sides
-    n_up = a.ni // 5
+    # x: [x0, length], the plate starts at x = 0; clustered towards the leading edge from both sides
+    n_up = a.nup if a.nup > 0 else a.ni // 5
     up = -geometric(n_up, a.le, -a.x0)[::-1]  # x0 .. 0
-    down = geometric(a.ni - n_up, a.le, 1.0)  # 0 .. 1
+    down = geometric(a.ni - n_up, a.le, a.length)  # 0 .. length
     xs = np.concatenate([up[:-1], down])
     ys = geometric(a.nj, a.wall, a.height)
     x, y = np.meshgrid(xs, ys)
@@ -197,6 +197,8 @@ def main():
     p.add_argument("--le", type=float, default=2e-3)
     p.add_argument("--wall", type=float, default=2e-4)
     p.add_argument("--height", type=float, default=1.0)
+    p.add_argument("--length", type=float, default=1.0)
+    p.add_argument("--nup", type=int, default=0, help="cells upstream of the plate (default ni/5)")
     p.set_defaults(fn=plate)
     p = sub.add_parser("wavy")
     p.add_argument("out")

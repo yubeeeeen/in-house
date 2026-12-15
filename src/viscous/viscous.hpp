@@ -19,6 +19,7 @@ namespace cfd2d::viscous {
 struct Model {
     Real muRef = 0.0;          // viscosity at T = 1; 0 = inviscid
     Real prandtl = 0.72;
+    Real prandtlTurb = 0.9;    // turbulent Prandtl number (eddy conductivity mu_t / (Pr_t (gamma - 1)))
     bool sutherland = false;   // mu/muRef = T^1.5 (1 + S) / (T + S)
     Real sutherlandS = 110.4 / 288.15;  // S / T_ref
     Real gamma = 1.4;
@@ -39,8 +40,9 @@ Gradient faceGradient(const Prim& L, const Prim& R, const Gradient& gL, const Gr
                       Real gamma);
 
 // Viscous flux through area vector S (to be SUBTRACTED from the inviscid flux), with the face
-// state taken as the average of L and R.
-Cons viscousFlux(const Prim& L, const Prim& R, const Gradient& g, Vec2 S, const Model& model);
+// state taken as the average of L and R. muT: eddy viscosity at the face (Boussinesq; mu + mu_t in
+// the stress, k + mu_t / (Pr_t (gamma - 1)) in the heat flux).
+Cons viscousFlux(const Prim& L, const Prim& R, const Gradient& g, Vec2 S, const Model& model, Real muT = 0.0);
 
 // Viscous stress tensor components (txx, txy, tyy) at a face.
 struct Stress { Real xx, xy, yy; };
