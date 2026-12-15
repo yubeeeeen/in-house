@@ -55,12 +55,13 @@ int main(int argc, char** argv) {
                 solver::Coefficients k{0, 0, 0};
                 if (hasWalls) k = solver::coefficients(s.loads(c.momentPoint), c);
                 hist << mon.iteration << "," << mon.residual << "," << k.cl << "," << k.cd << "," << mon.rejected << ","
-                     << mon.krylov << "," << mon.turbResidual << "\n";
+                     << mon.krylov << "," << mon.turbResidual << std::endl;  // flushed: progress of long runs is visible
                 if (mon.iteration % c.monitorEvery == 0)
                     std::printf("iter %6ld  res %.4e%s  cl %.6f  cd %.6f%s%s%s\n", mon.iteration, mon.residual,
                                 s.turbulent() ? ("  nut " + fmtE(mon.turbResidual)).c_str() : "", k.cl, k.cd,
                                 mon.krylov > 0 ? ("  krylov " + std::to_string(mon.krylov)).c_str() : "",
                                 mon.rejected ? "  (positivity limited)" : "", mon.frozen ? "  [limiter frozen]" : "");
+                if (mon.iteration % c.monitorEvery == 0) std::fflush(stdout);
             }
             return true;
         });
