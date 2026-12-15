@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <memory>
 
 #include "mesh/structured_mesh.hpp"
 #include "solver/flow_solver.hpp"
@@ -97,4 +98,45 @@ TEST_CASE("SA in the solver: wall distance, wall boundary condition, uniform flo
         const Real in = s.nuTilde()[m.cell(i, 0)], g = s.nuTilde()[m.cell(i, -1)];
         CHECK(g == doctest::Approx(i >= 4 ? -in : in));
     }
+}
+
+TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled LU-SGS solution") {
+    auto solve = [](solver::Integrator integ, long& iterations) {
+        bc::Conditions c;
+        c.freeStream = {1.0, 0.2, 0.0, 1.0 / 1.4};
+        c.segments = {{bc::Side::JMin, 0, 4, bc::Type::Symmetry},
+                      {bc::Side::JMin, 4, -1, bc::Type::NoSlipWall},
+                      {bc::Side::IMin, 0, -1, bc::Type::Farfield},
+                      {bc::Side::IMax, 0, -1, bc::Type::PressureOutlet},
+                      {bc::Side::JMax, 0, -1, bc::Type::Farfield}};
+        viscous::Model v;
+        v.muRef = 0.2 / 1e6;
+        solver::Options o;
+        o.turbulence = true;
+        o.integrator = integ;
+        o.cfl = 20;
+        o.newtonCflMax = 1e4;
+        o.recon.limiter = reconstruction::Limiter::None;
+        auto s = std::make_unique<solver::FlowSolver>(mesh::cartesianMesh(20, 16, -0.25, 1.0, 0.0, 0.5, 1.0, 1000.0), c,
+                                                      GasModel{1.4}, v, o);
+        s->initialize(c.freeStream);
+        iterations = s->run(30000, 1e-10);
+        return s;
+    };
+    long nL = 0, nN = 0;
+    const auto a = solve(solver::Integrator::LUSGS, nL);
+    const auto b = solve(solver::Integrator::Newton, nN);
+    MESSAGE("LU-SGS (loosely coupled) " << nL << ", Newton (strongly coupled) " << nN);
+    CHECK(nN < 200);
+    Real du = 0.0, dnut = 0.0, nutMax = 0.0;
+    for (int j = 0; j < 16; ++j)
+        for (int i = 0; i < 20; ++i) {
+            const int k = a->mesh().cell(i, j);
+            du = std::max(du, std::fabs(a->primitive()[k].u - b->primitive()[k].u));
+            dnut = std::max(dnut, std::fabs(a->nuTilde()[k] - b->nuTilde()[k]));
+            nutMax = std::max(nutMax, std::fabs(a->nuTilde()[k]));
+        }
+    MESSAGE("max |du| " << du << ", max |dnu~| / max nu~ " << dnut / nutMax);
+    CHECK(du < 1e-8);
+    CHECK(dnut < 1e-6 * nutMax);
 }

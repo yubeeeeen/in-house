@@ -118,7 +118,7 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.newtonKrylov = static_cast<int>(cfg.getInt("newton_krylov", o.newtonKrylov));
     o.newtonPreconditionerSweeps = static_cast<int>(cfg.getInt("newton_pc_sweeps", o.newtonPreconditionerSweeps));
     o.newtonTolerance = cfg.getReal("newton_tol", o.newtonTolerance);
-    o.newtonCflMax = cfg.getReal("newton_cfl_max", o.newtonCflMax);
+
     o.newtonMaxChange = cfg.getReal("newton_max_change", o.newtonMaxChange);
     o.freezeLimiter = cfg.getReal("freeze_limiter", o.freezeLimiter);
     o.freezeStall = static_cast<int>(cfg.getInt("freeze_stall", o.freezeStall));
@@ -129,6 +129,9 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.nuTildeFarfield = cfg.getReal("nutilde_farfield", o.nuTildeFarfield);
     o.saSweeps = static_cast<int>(cfg.getInt("sa_sweeps", o.saSweeps));
     o.saCflMax = cfg.getReal("sa_cfl_max", o.saCflMax);
+    // strongly coupled SA: the block-diagonal preconditioner (mean flow | nu~) loses the coupling, and
+    // GMRES stalls above CFL ~1e5 (verification/VALIDATION.md section 15)
+    o.newtonCflMax = cfg.getReal("newton_cfl_max", o.turbulence ? 1e4 : o.newtonCflMax);
     o.cfl = cfg.getReal("cfl", o.integrator == Integrator::RK4 ? 1.0 : 50.0);
     o.cflStart = cfg.getReal("cfl_start", std::min(o.cfl, 1.0));
     o.cflRampIterations = static_cast<int>(cfg.getInt("cfl_ramp", 100));

@@ -37,7 +37,7 @@ void FlowSolver::initTurbulence() {
     nut_.assign(n, 0.0);
     muT_.assign(n, 0.0);
     nutRes_.assign(n, 0.0);
-    nutDiag_.assign(n, 0.0);
+    nutJac_.assign(n, 0.0);
     nutDelta_.assign(n, 0.0);
     nutCoef_.assign(n, {});
     nutGrad_.assign(n, Vec2{});
@@ -112,13 +112,10 @@ void FlowSolver::updateEddyViscosity() {
         }
 }
 
-Real FlowSolver::turbulenceStep() {
+void FlowSolver::saResidual() {
+    // needs W_ (incl. ghosts), grad_ (velocity gradients) and the nu~ ghosts of the current state
     using C = turbulence::SAConstants;
     const auto& m = mesh_;
-    // mean-flow state of the new iterate: primitives, ghosts, velocity gradients
-    primitivesAndGhosts(U_);
-    computeGradients();
-    turbulenceGhosts();
     auto nuOf = [&](int c) { return visc_.viscosity(viscous::temperature(W_[c], gas_.gamma)) / W_[c].rho; };
     // Green-Gauss gradient of nu~
     for (int j = 0; j < m.nj; ++j)
@@ -132,14 +129,12 @@ Real FlowSolver::turbulenceStep() {
             nutGrad_[c] = (1.0 / m.volume[c]) * sum;
         }
     const int di[4] = {-1, 1, 0, 0}, dj[4] = {0, 0, -1, 1};
-    Real sum2 = 0.0;
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
             const int c = m.cell(i, j);
             const Real V = m.volume[c];
             const Real nuc = nuOf(c);
-            const Real dt = opt_.saCflMax > 0.0 && lastCfl_ > opt_.saCflMax ? dt_[c] * opt_.saCflMax / lastCfl_ : dt_[c];
-            Real R = 0.0, diag = V / dt;
+            Real R = 0.0, jac = 0.0;
             for (int k = 0; k < 4; ++k) {
                 const int nb = m.cell(i + di[k], j + dj[k]);
                 const Vec2 S = k == 0 ? -m.Si[m.iface(i, j)] : k == 1 ? m.Si[m.iface(i + 1, j)]
@@ -158,7 +153,7 @@ Real FlowSolver::turbulenceStep() {
                 R -= D * dot(gf, S);
                 const Real a = -conv + D * dot(S, S) / std::max(dot(S, d), 1e-300);
                 nutCoef_[c][k] = interiorNb ? a : 0.0;
-                diag += a;
+                jac += a;
             }
             // sources: vorticity magnitude from the mean-flow cell gradients
             const Real Sv = std::fabs(grad_[c].v.x - grad_[c].u.y);
@@ -167,32 +162,61 @@ Real FlowSolver::turbulenceStep() {
             const Real h = 1e-6 * (std::fabs(nut_[c]) + nuc);
             const Real dsrc = (turbulence::source(nut_[c] + h, nuc, Sv, dw, opt_.saFt2) - src) / h;
             R -= V * (C::cb2 / C::sigma * dot(nutGrad_[c], nutGrad_[c]) + src);
-            diag += V * std::max(0.0, -dsrc);
             nutRes_[c] = R;
-            nutDiag_[c] = diag;
-            const Real r = R / V;
+            nutJac_[c] = jac + V * std::max(0.0, -dsrc);
+        }
+}
+
+Real FlowSolver::saRms() const {
+    const auto& m = mesh_;
+    Real sum2 = 0.0;
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int c = m.cell(i, j);
+            const Real r = nutRes_[c] / m.volume[c];
             sum2 += r * r;
         }
-    // (diag - sum a_nb shift) dnu = -R, symmetric Gauss-Seidel
-    std::fill(nutDelta_.begin(), nutDelta_.end(), 0.0);
+    return std::sqrt(sum2 / (static_cast<Real>(m.ni) * m.nj));
+}
+
+void FlowSolver::saSolve(const std::vector<Real>& rhs, std::vector<Real>& x, const std::vector<Real>& jac,
+                         const std::vector<std::array<Real, 4>>& coef, Real dtScale) const {
+    // (V / (dtScale dt) + jac) x - sum_nb coef x_nb = rhs, symmetric Gauss-Seidel
+    const auto& m = mesh_;
+    const int di[4] = {-1, 1, 0, 0}, dj[4] = {0, 0, -1, 1};
+    x.assign(rhs.size(), 0.0);
+    auto relax = [&](int i, int j) {
+        const int c = m.cell(i, j);
+        Real r = rhs[c];
+        for (int k = 0; k < 4; ++k)
+            if (coef[c][k] != 0.0) r += coef[c][k] * x[m.cell(i + di[k], j + dj[k])];
+        x[c] = r / (m.volume[c] / (dtScale * dt_[c]) + jac[c]);
+    };
     for (int s = 0; s < opt_.saSweeps; ++s) {
-        auto relax = [&](int i, int j) {
-            const int c = m.cell(i, j);
-            Real rhs = -nutRes_[c];
-            for (int k = 0; k < 4; ++k)
-                if (nutCoef_[c][k] != 0.0) rhs += nutCoef_[c][k] * nutDelta_[m.cell(i + di[k], j + dj[k])];
-            nutDelta_[c] = rhs / nutDiag_[c];
-        };
         for (int j = 0; j < m.nj; ++j)
             for (int i = 0; i < m.ni; ++i) relax(i, j);
         for (int j = m.nj - 1; j >= 0; --j)
             for (int i = m.ni - 1; i >= 0; --i) relax(i, j);
     }
+}
+
+Real FlowSolver::turbulenceStep() {
+    // loosely coupled: one implicit nu~ update at the new mean-flow state
+    const auto& m = mesh_;
+    primitivesAndGhosts(U_);
+    computeGradients();
+    turbulenceGhosts();
+    saResidual();
+    const Real res = saRms();
+    const Real dtScale = opt_.saCflMax > 0.0 && lastCfl_ > opt_.saCflMax ? opt_.saCflMax / lastCfl_ : 1.0;
+    std::vector<Real> rhs(nutRes_.size());
+    for (size_t c = 0; c < rhs.size(); ++c) rhs[c] = -nutRes_[c];
+    saSolve(rhs, nutDelta_, nutJac_, nutCoef_, dtScale);
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) nut_[m.cell(i, j)] += nutDelta_[m.cell(i, j)];
     turbulenceGhosts();
     updateEddyViscosity();
-    return std::sqrt(sum2 / (static_cast<Real>(m.ni) * m.nj));
+    return res;
 }
 
 }  // namespace cfd2d::solver

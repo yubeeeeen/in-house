@@ -167,6 +167,10 @@ private:
     void turbulenceGhosts();
     void updateEddyViscosity();       // mu_t from nu~ and W_ (incl. ghosts)
     Real turbulenceStep();            // one implicit nu~ update with dt_; returns the rms residual before it
+    void saResidual();                // nutRes_, and the implicit operator nutJac_ / nutCoef_ of the state
+    Real saRms() const;
+    void saSolve(const std::vector<Real>& rhs, std::vector<Real>& x, const std::vector<Real>& jac,
+                 const std::vector<std::array<Real, 4>>& coef, Real dtScale) const;
     Real muTFace(int a, int b) const { return opt_.turbulence ? 0.5 * (muT_[a] + muT_[b]) : 0.0; }
     void approximateOperator(const std::vector<Cons>& x, std::vector<Cons>& y);  // y = (D + offdiag) x, linear
     void preconditioner(const std::vector<Cons>& b, std::vector<Cons>& x, bool prepare);
@@ -210,7 +214,12 @@ private:
     int lastKrylov_ = 0;
     std::vector<std::vector<Cons>> krylovV_, krylovZ_;
     std::vector<Cons> Upert_, Rpert_, pcR_, pcX_;
-    std::vector<Real> nut_, muT_, wallDist_, nutRes_, nutDiag_, nutDelta_;
+    std::vector<Real> nut_, muT_, wallDist_, nutRes_, nutJac_, nutDelta_;
+    std::vector<Real> nutResBase_, nutJacBase_, nutSave_;        // Newton: base state
+    std::vector<std::array<Real, 4>> nutCoefBase_;
+    std::vector<std::vector<Real>> krylovVt_, krylovZt_;          // Newton: nu~ / nuScale_ parts
+    Real nuScale_ = 1.0;
+    Real turbResidualLast_ = 0.0;
     std::vector<std::array<Real, 4>> nutCoef_;  // implicit neighbour coefficients of the nu~ system
     std::vector<Vec2> nutGrad_;
     Real nuInf_ = 0.0;

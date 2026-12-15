@@ -208,6 +208,11 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
     ++evals_;
     const auto& m = mesh_;
     primitivesAndGhosts(U);
+    if (opt_.turbulence) {
+        // mu_t of this state (nu~ from nut_, which Newton perturbs together with U)
+        turbulenceGhosts();
+        updateEddyViscosity();
+    }
     const bool muscl = opt_.muscl && !firstOrder;
 
     if (muscl) {
@@ -250,6 +255,7 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
         if (record) freeze_ = Freeze::Frozen;
     }
     if (visc_.enabled()) computeGradients();
+    if (opt_.turbulence && opt_.integrator == Integrator::Newton) saResidual();  // strongly coupled
 
     // interiorRight: the interior cell is on the right of the face (wall on a min side)
     auto faceFlux = [&](int L, int Rc, const Vec4& sL, const Vec4& sR, Vec2 S, char wall, Vec2 uw, bool interiorRight,
@@ -679,30 +685,63 @@ int FlowSolver::newtonStep(Real cfl, bool firstOrder, Real* residualBefore) {
     localTimeStep(cflN);
     const int n = m.cellCount();
     const int kmax = std::max(1, opt_.newtonKrylov);
+    // turbulence (strongly coupled): the unknown is (U, nu~ / nuScale_); rows of nu~ scaled the same way
+    const bool turb = opt_.turbulence;
     krylovV_.assign(kmax + 1, std::vector<Cons>(n, Cons{}));
     krylovZ_.assign(kmax, std::vector<Cons>(n, Cons{}));
+    krylovVt_.assign(turb ? kmax + 1 : 0, std::vector<Real>(n, 0.0));
+    krylovZt_.assign(turb ? kmax : 0, std::vector<Real>(n, 0.0));
     std::vector<Cons> b(n, Cons{}), w(n, Cons{}), tmp(n, Cons{});
+    std::vector<Real> bt(turb ? n : 0, 0.0), wt(turb ? n : 0, 0.0), tmpt(turb ? n : 0, 0.0);
+    if (turb) {
+        turbResidualLast_ = saRms();
+        nutResBase_ = nutRes_;
+        nutJacBase_ = nutJac_;
+        nutCoefBase_ = nutCoef_;
+        nuScale_ = 100.0 * nuInf_;
+    }
+    auto dotT = [&](const std::vector<Real>& a, const std::vector<Real>& c) {
+        Real sum = 0.0;
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) sum += a[m.cell(i, j)] * c[m.cell(i, j)];
+        return sum;
+    };
+    auto dot5 = [&](const std::vector<Cons>& a, const std::vector<Real>& at, const std::vector<Cons>& c,
+                    const std::vector<Real>& ct) { return dotInterior(a, c) + (turb ? dotT(at, ct) : 0.0); };
     for (int j = 0; j < m.nj; ++j)
         for (int i = 0; i < m.ni; ++i) {
             const int c = m.cell(i, j);
             b[c] = (-1.0 / m.volume[c]) * R_[c];
+            if (turb) bt[c] = -nutResBase_[c] / (m.volume[c] * nuScale_);
         }
-    const Real beta = std::sqrt(dotInterior(b, b));
+    const Real beta = std::sqrt(dot5(b, bt, b, bt));
     lastKrylov_ = 0;
     if (!(beta > 0.0)) return 0;
-    const Real normU = std::sqrt(dotInterior(U_, U_));
+    Real normU2 = dotInterior(U_, U_);
+    if (turb)
+        for (int j = 0; j < m.nj; ++j)
+            for (int i = 0; i < m.ni; ++i) normU2 += std::pow(nut_[m.cell(i, j)] / nuScale_, 2);
+    const Real normU = std::sqrt(normU2);
     std::vector<std::vector<Real>> H(kmax + 1, std::vector<Real>(kmax, 0.0));
     std::vector<Real> cs(kmax, 0.0), sn(kmax, 0.0), g(kmax + 1, 0.0);
     g[0] = beta;
     for (int c = 0; c < n; ++c) krylovV_[0][c] = (1.0 / beta) * b[c];
+    if (turb)
+        for (int c = 0; c < n; ++c) krylovVt_[0][c] = bt[c] / beta;
+    static const std::vector<Real> none;
     int k = 0;
     for (; k < kmax; ++k) {
-        // z = M^-1 (V v)
+        // z = M^-1 (V v), block diagonal: mean flow and nu~ (scalar SGS on the base-state SA operator)
         for (int c = 0; c < n; ++c) tmp[c] = m.volume[c] * krylovV_[k][c];
         preconditioner(tmp, krylovZ_[k], k == 0);
         auto& z = krylovZ_[k];
+        if (turb) {
+            for (int c = 0; c < n; ++c) tmpt[c] = m.volume[c] * krylovVt_[k][c];
+            saSolve(tmpt, krylovZt_[k], nutJacBase_, nutCoefBase_, 1.0);
+        }
+        const auto& zt = turb ? krylovZt_[k] : none;
         // w = z / dt + (R(U + eps z) - R(U)) / (eps V)
-        const Real nz = std::sqrt(dotInterior(z, z));
+        const Real nz = std::sqrt(dot5(z, zt, z, zt));
         const Real eps = 1.49e-8 * std::sqrt(1.0 + normU * normU) / std::max(nz, 1e-300);
         Upert_ = U_;
         for (int j = 0; j < m.nj; ++j)
@@ -710,21 +749,33 @@ int FlowSolver::newtonStep(Real cfl, bool firstOrder, Real* residualBefore) {
                 const int c = m.cell(i, j);
                 Upert_[c] = U_[c] + eps * z[c];
             }
+        if (turb) {
+            nutSave_ = nut_;
+            for (int j = 0; j < m.nj; ++j)
+                for (int i = 0; i < m.ni; ++i) nut_[m.cell(i, j)] += eps * nuScale_ * zt[m.cell(i, j)];
+        }
         Rpert_.resize(n);
         residual(Upert_, Rpert_, firstOrder);
+        if (turb) nut_ = nutSave_;
         for (int j = 0; j < m.nj; ++j)
             for (int i = 0; i < m.ni; ++i) {
                 const int c = m.cell(i, j);
                 w[c] = (1.0 / dt_[c]) * z[c] + (1.0 / (eps * m.volume[c])) * (Rpert_[c] - R_[c]);
+                if (turb) wt[c] = zt[c] / dt_[c] + (nutRes_[c] - nutResBase_[c]) / (eps * m.volume[c] * nuScale_);
             }
         // modified Gram-Schmidt
         for (int q = 0; q <= k; ++q) {
-            H[q][k] = dotInterior(w, krylovV_[q]);
+            H[q][k] = dot5(w, wt, krylovV_[q], turb ? krylovVt_[q] : none);
             for (int c = 0; c < n; ++c) w[c] = w[c] - H[q][k] * krylovV_[q][c];
+            if (turb)
+                for (int c = 0; c < n; ++c) wt[c] -= H[q][k] * krylovVt_[q][c];
         }
-        H[k + 1][k] = std::sqrt(dotInterior(w, w));
-        if (H[k + 1][k] > 0.0)
+        H[k + 1][k] = std::sqrt(dot5(w, wt, w, wt));
+        if (H[k + 1][k] > 0.0) {
             for (int c = 0; c < n; ++c) krylovV_[k + 1][c] = (1.0 / H[k + 1][k]) * w[c];
+            if (turb)
+                for (int c = 0; c < n; ++c) krylovVt_[k + 1][c] = wt[c] / H[k + 1][k];
+        }
         // Givens rotations
         for (int q = 0; q < k; ++q) {
             const Real t = cs[q] * H[q][k] + sn[q] * H[q + 1][k];
@@ -753,6 +804,11 @@ int FlowSolver::newtonStep(Real cfl, bool firstOrder, Real* residualBefore) {
     std::fill(dU_.begin(), dU_.end(), Cons{});
     for (int q = 0; q < k; ++q)
         for (int c = 0; c < n; ++c) dU_[c] = dU_[c] + y[q] * krylovZ_[q][c];
+    if (turb) {
+        nutDelta_.assign(n, 0.0);
+        for (int q = 0; q < k; ++q)
+            for (int c = 0; c < n; ++c) nutDelta_[c] += nuScale_ * y[q] * krylovZt_[q][c];
+    }
     // global damping: relative change of density and pressure at most newtonMaxChange in every cell
     // (one factor for the whole update keeps the Newton direction)
     Real alpha = 1.0;
@@ -773,6 +829,7 @@ int FlowSolver::newtonStep(Real cfl, bool firstOrder, Real* residualBefore) {
         for (int i = 0; i < m.ni; ++i) {
             const int c = m.cell(i, j);
             if (!positiveUpdate(U_[c], alpha * dU_[c], gas_)) ++bad;
+            if (turb) nut_[c] += alpha * nutDelta_[c];
         }
     return bad;
 }
@@ -902,7 +959,8 @@ Monitor FlowSolver::iterate() {
         }
     }
     mon.frozen = freeze_ != Freeze::Off;
-    if (opt_.turbulence) mon.turbResidual = turbulenceStep();
+    if (opt_.turbulence)
+        mon.turbResidual = opt_.integrator == Integrator::Newton ? turbResidualLast_ : turbulenceStep();
     if (totalMassFixed()) {
         // u and T unchanged, rho and p scaled: selects the member of the steady family with the initial mass
         const Real f = massTarget_ / totalMass();
