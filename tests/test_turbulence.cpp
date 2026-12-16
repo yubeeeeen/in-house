@@ -102,7 +102,7 @@ TEST_CASE("SA in the solver: wall distance, wall boundary condition, uniform flo
 }
 
 TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled LU-SGS solution") {
-    auto solve = [](solver::Integrator integ, long& iterations, bool lines = false) {
+    auto solve = [](solver::Integrator integ, long& iterations, bool lines = false, int sequence = 0) {
         bc::Conditions c;
         c.freeStream = {1.0, 0.2, 0.0, 1.0 / 1.4};
         c.segments = {{bc::Side::JMin, 0, 4, bc::Type::Symmetry},
@@ -122,6 +122,12 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
         auto s = std::make_unique<solver::FlowSolver>(mesh::cartesianMesh(20, 16, -0.25, 1.0, 0.0, 0.5, 1.0, 1000.0), c,
                                                       GasModel{1.4}, v, o);
         s->initialize(c.freeStream);
+        int levels = 0;
+        s->startFromCoarseGrids(sequence, 1e-4, 500, [&](const solver::FlowSolver& g, long) {
+            ++levels;
+            CHECK(g.mesh().ni == (levels == sequence ? 10 : 5));  // coarsest first
+        });
+        CHECK(levels == sequence);
         iterations = s->run(30000, 1e-10);
         return s;
     };
@@ -153,6 +159,17 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
     MESSAGE("Newton with block lines " << nB << " steps, max |du| " << diff);
     CHECK(nB < 300);
     CHECK(diff < 1e-9);
+    // grid sequencing (10 x 8, then 20 x 16): same solution
+    long nS = 0;
+    const auto e = solve(solver::Integrator::Newton, nS, false, 1);
+    Real diffS = 0.0;
+    for (int j = 0; j < 16; ++j)
+        for (int i = 0; i < 20; ++i) {
+            const int c = e->mesh().cell(i, j);
+            diffS = std::max(diffS, std::fabs(e->primitive()[c].u - a->primitive()[c].u));
+        }
+    MESSAGE("Newton from the 10 x 8 grid " << nS << " steps, max |du| " << diffS);
+    CHECK(diffS < 1e-9);
 }
 
 TEST_CASE("wake cut (C-grid): ghosts are the cells across the cut, and the cut-face fluxes cancel") {

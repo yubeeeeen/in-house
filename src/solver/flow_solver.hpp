@@ -114,6 +114,14 @@ public:
     void initialize(const Prim& W);
     void initialize(const std::function<Prim(Vec2)>& W);
 
+    // Grid sequencing: solve on `levels` coarser grids (every other line, same scheme) from the current
+    // uniform state and interpolate up, coarsest first. Each coarse solve stops at a relative drop relTol
+    // or after maxIter iterations. The convergence reference of run() stays the residual of the state
+    // before the sequencing, so the tolerance means the same as without it. Call after initialize().
+    // onLevel(level solver, iterations) is called after each coarse solve.
+    void startFromCoarseGrids(int levels, Real relTol, long maxIter,
+                              const std::function<void(const FlowSolver&, long)>& onLevel = nullptr);
+
     // Optional cell source (cell average), e.g. for the method of manufactured solutions.
     void setSource(std::vector<Cons> sourcePerCell) { source_ = std::move(sourcePerCell); }
 
@@ -155,6 +163,7 @@ public:
     int multigridLevels() const { return coarse_ ? 1 + coarse_->multigridLevels() : 1; }
 
 private:
+    void interpolateFrom(const FlowSolver& C, int fi, int fj);
     void residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool firstOrder);
     void primitivesAndGhosts(const std::vector<Cons>& U);
     void computeGradients();
@@ -217,6 +226,7 @@ private:
     Real massTarget_ = 0.0;  // total mass of the initial state (closed domains)
     Real newtonCfl_ = 0.0;      // current pseudo-time CFL of Newton-Krylov
     Real newtonResidualPrev_ = 0.0;
+    Real referenceResidual_ = -1.0, referenceTurb_ = -1.0;  // grid sequencing: residuals of the uniform start
     int lastKrylov_ = 0;
     std::vector<std::vector<Cons>> krylovV_, krylovZ_;
     std::vector<Cons> Upert_, Rpert_, pcR_, pcX_;

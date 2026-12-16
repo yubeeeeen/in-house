@@ -162,6 +162,9 @@ CaseSetup setupCase(const io::Config& cfg) {
     c.absTol = cfg.getReal("abs_tol", 0.0);
     c.output = cfg.get("output", "out");
     c.monitorEvery = static_cast<int>(cfg.getInt("monitor_every", 50));
+    c.gridSequence = static_cast<int>(cfg.getInt("grid_sequence", c.gridSequence));
+    c.gridSequenceTol = cfg.getReal("grid_sequence_tol", c.gridSequenceTol);
+    c.gridSequenceMaxIter = cfg.getInt("grid_sequence_max_iter", c.gridSequenceMaxIter);
 
     c.solver = std::make_unique<FlowSolver>(buildGrid(cfg), bcs, gas, visc, o);
     const std::string init = cfg.get("initial", "freestream");

@@ -37,6 +37,8 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `newton_pc_sweeps` | 2 | 예조건자의 대칭 Gauss–Seidel 횟수 |
 | `newton_krylov` | 30 | Newton 스텝당 최대 Krylov 벡터 수(재시작 없음). 대부분 30으로 충분함. C-격자 SA는 `newton_pc = block-line`이면 30으로 수렴함. 메모리는 셀 수 × 벡터 수 × 2 × 40 B |
 | `newton_lin_fail` | 0.9 | GMRES의 상대 선형 잔차가 이 값보다 크게 끝나면 다음 CFL을 1/4로 줄임(하한 `cfl`). 0이면 끔 |
+| `grid_sequence` | 0 | 먼저 풀 거친 격자 단계 수(격자선을 하나씩 건너뜀, 같은 기법). 해를 보간해 다음 격자의 초기값으로 씀. 수렴 판정 기준은 균일류에서 출발할 때와 같음 |
+| `grid_sequence_tol` / `grid_sequence_max_iter` | 1e-4 / 500 | 거친 격자 풀이를 멈추는 상대 잔차 / 최대 반복 수 |
 | `newton_tol` | 1e-2 | GMRES 상대 허용치 |
 | `newton_cfl_max` | 1e6 (난류 1e4) | SER CFL 상한(CFL_n = CFL_(n−1) r_(n−1)/r_n, 스텝당 0.5–2배, 입력 `cfl`이 하한) |
 | `newton_max_change` | 0.2 | 한 스텝의 \|Δρ\|/ρ, \|Δp\|/p 상한(넘으면 ΔU 전체를 축소하고 CFL을 낮춤) |

@@ -48,6 +48,13 @@ int main(int argc, char** argv) {
         const auto t0 = std::chrono::steady_clock::now();
         long lastIter = 0;
         Real lastRes = 0.0;
+        s.startFromCoarseGrids(c.gridSequence, c.gridSequenceTol, c.gridSequenceMaxIter, [&](const solver::FlowSolver& g, long its) {
+            const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            const auto k = hasWalls ? solver::coefficients(g.loads(c.momentPoint), c) : solver::Coefficients{0, 0, 0};
+            std::printf("grid sequence: %d x %d cells, %ld iterations, cl %.6f  cd %.6f, %.1f s\n", g.mesh().ni, g.mesh().nj, its,
+                        k.cl, k.cd, t);
+            std::fflush(stdout);
+        });
         const long n = s.run(c.maxIter, c.tol, c.absTol, [&](const solver::Monitor& mon) {
             lastIter = mon.iteration;
             lastRes = mon.residual;

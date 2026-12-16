@@ -21,6 +21,9 @@ struct CaseSetup {
     Real absTol = 0.0;
     std::string output = "out";
     int monitorEvery = 50;
+    int gridSequence = 0;       // number of coarser grids solved first (0 = off)
+    Real gridSequenceTol = 1e-4;  // relative residual drop of the coarse solves
+    long gridSequenceMaxIter = 500;
 
     Real dynamicPressure() const { return 0.5 * refVelocity * refVelocity; }  // rho_inf = 1
 };

@@ -135,6 +135,7 @@ void FlowSolver::initialize(const std::function<Prim(Vec2)>& W) {
             U_[c] = gas_.toConservative(W(mesh_.centroid[c]));
         }
     iter_ = 0;
+    referenceResidual_ = referenceTurb_ = -1.0;
     newtonCfl_ = 0.0;
     newtonResidualPrev_ = 0.0;
     if (opt_.turbulence) {
@@ -150,6 +151,66 @@ void FlowSolver::initialize(const std::function<Prim(Vec2)>& W) {
     freezeResidualBest_ = 0.0;
     freezeSinceBest_ = 0;
     massTarget_ = totalMass();
+}
+
+void FlowSolver::interpolateFrom(const FlowSolver& C, int fi, int fj) {
+    // bilinear in index space (3/4 own coarse cell, 1/4 the nearer neighbour), primitive variables. Ghost
+    // cells take part in j and i, so that wall values (u = 0, nu~ = 0) and a wake cut are respected.
+    const auto& m = mesh_;
+    const auto& mc = C.mesh_;
+    for (int j = 0; j < m.nj; ++j)
+        for (int i = 0; i < m.ni; ++i) {
+            const int I = i / fi, J = j / fj;
+            const int In = fi == 1 ? I : I + (i % 2 == 0 ? -1 : 1), Jn = fj == 1 ? J : J + (j % 2 == 0 ? -1 : 1);
+            // corner ghosts are not set: the diagonal neighbour is clamped to the interior in i
+            const int Id = std::clamp(In, 0, mc.ni - 1);
+            const int k[4] = {mc.cell(I, J), mc.cell(In, J), mc.cell(I, Jn), mc.cell(Id, Jn)};
+            const Real w[4] = {0.5625, 0.1875, 0.1875, 0.0625};
+            Prim P{0.0, 0.0, 0.0, 0.0};
+            Real nt = 0.0;
+            for (int q = 0; q < 4; ++q) {
+                const Prim& W = C.W_[k[q]];
+                P.rho += w[q] * W.rho;
+                P.u += w[q] * W.u;
+                P.v += w[q] * W.v;
+                P.p += w[q] * W.p;
+                if (opt_.turbulence) nt += w[q] * C.nut_[k[q]];
+            }
+            const int c = m.cell(i, j);
+            U_[c] = gas_.toConservative(P);
+            if (opt_.turbulence) nut_[c] = nt;
+        }
+}
+
+void FlowSolver::startFromCoarseGrids(int levels, Real relTol, long maxIter,
+                                      const std::function<void(const FlowSolver&, long)>& onLevel) {
+    if (levels <= 0) return;
+    if (!source_.empty()) throw std::runtime_error("solver: grid sequencing does not support a cell source");
+    const int fi = mesh::coarseningFactor(mesh_.ni), fj = mesh::coarseningFactor(mesh_.nj);
+    if (fi * fj == 1 || !bc::canCoarsen(bcs_, fi, fj))
+        throw std::runtime_error("solver: grid_sequence: the grid or its boundary segments cannot be coarsened this often");
+    const Real ref = computeResidual();
+    const Real refT = opt_.turbulence && opt_.integrator == Integrator::Newton ? saRms() : -1.0;
+    FlowSolver C(mesh::coarsen(mesh_, fi, fj), bc::coarsen(bcs_, fi, fj), gas_, visc_, opt_);
+    C.initialize(gas_.toPrimitive(U_[mesh_.cell(0, 0)]));
+    C.startFromCoarseGrids(levels - 1, relTol, maxIter, onLevel);
+    const long n = C.run(maxIter, relTol);
+    if (onLevel) onLevel(C, n);
+    interpolateFrom(C, fi, fj);
+    bcs_.vortex = C.bcs_.vortex;
+    if (opt_.turbulence) {
+        primitivesAndGhosts(U_);
+        turbulenceGhosts();
+        updateEddyViscosity();
+    }
+    // SER raises the CFL only as fast as the residual falls, and an interpolated state starts with a small
+    // residual already: start from the CFL that SER would have reached at this residual
+    if (opt_.integrator == Integrator::Newton) {
+        const Real res = computeResidual();
+        if (res > 0.0) newtonCfl_ = std::clamp(opt_.cflStart * ref / res, opt_.cflStart, std::max(opt_.cflStart, opt_.newtonCflMax));
+    }
+    referenceResidual_ = ref;
+    referenceTurb_ = refT;
 }
 
 Real FlowSolver::totalMass() const {
@@ -1042,7 +1103,7 @@ Monitor FlowSolver::iterate() {
 }
 
 long FlowSolver::run(long maxIter, Real relTol, Real absTol, const std::function<bool(const Monitor&)>& onIteration) {
-    Real first = -1.0, firstT = -1.0;
+    Real first = referenceResidual_, firstT = referenceTurb_;  // -1 without grid sequencing
     long n = 0;
     while (n < maxIter) {
         const Monitor mon = iterate();

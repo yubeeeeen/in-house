@@ -640,5 +640,21 @@
       ]
     ],
     "about": "solver: as naca_cgrid_sa with the block line preconditioner (j-lines, nu~ too)"
+  },
+  "naca0012_transonic_newton_seq": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/naca0012_transonic.cfg",
+    "set": [
+      "integrator=newton",
+      "max_iter=150",
+      "tol=1e-10",
+      "grid_sequence=1"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: as naca0012_transonic_newton, started from the coarser grid (grid_sequence = 1)"
   }
 }
