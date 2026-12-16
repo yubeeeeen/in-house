@@ -110,7 +110,8 @@ FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel g
     }
     if (opt_.turbulence) {
         if (!visc_.enabled()) throw std::runtime_error("solver: turbulence needs a viscous flow (reynolds)");
-        if (opt_.multigridLevels > 1) throw std::runtime_error("solver: turbulence does not combine with multigrid yet");
+        if (opt_.multigridLevels > 1 && opt_.integrator == Integrator::Newton)
+            throw std::runtime_error("solver: turbulence with integrator = newton does not combine with multigrid");
         initTurbulence();
     }
     fi_ = mesh::coarseningFactor(mesh_.ni);
@@ -119,6 +120,7 @@ FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel g
         Options co = opt_;
         co.muscl = false;  // coarse levels: first-order residual
         co.firstOrderIterations = 0;
+        co.turbulence = false;  // nu~ is solved on the finest grid only
         co.multigridLevels = opt_.multigridLevels - 1;
         coarse_ = std::make_unique<FlowSolver>(mesh::coarsen(mesh_, fi_, fj_), bc::coarsen(bcs_, fi_, fj_), gas_, visc, co);
     }
@@ -420,7 +422,7 @@ void FlowSolver::localTimeStep(Real cfl) {
             const Real lc = std::fabs(W.u * Si.x + W.v * Si.y) + a * norm(Si) + std::fabs(W.u * Sj.x + W.v * Sj.y) + a * norm(Sj);
             Real lv = 0.0;
             if (visc_.enabled()) {
-                const Real mu = visc_.viscosity(viscous::temperature(W, gas_.gamma)) + (opt_.turbulence ? muT_[c] : 0.0);
+                const Real mu = visc_.viscosity(viscous::temperature(W, gas_.gamma)) + (muT_.empty() ? 0.0 : muT_[c]);
                 lv = visFactor * mu / W.rho * (dot(Si, Si) + dot(Sj, Sj)) / m.volume[c];
             }
             dt_[c] = cfl * m.volume[c] / (lc + 4.0 * lv);
@@ -998,6 +1000,7 @@ void FlowSolver::restrictToCoarse(bool firstOrder) {
     const auto& mc = C.mesh_;
     C.bcs_.vortex = bcs_.vortex;
     C.forcing_.clear();
+    if (!muT_.empty()) restrictEddyViscosity();
     std::vector<Cons> Rsum(mc.cellCount(), Cons{});
     for (int J = 0; J < mc.nj; ++J)
         for (int I = 0; I < mc.ni; ++I) {
@@ -1022,6 +1025,37 @@ void FlowSolver::restrictToCoarse(bool firstOrder) {
             C.forcing_[c] = Rsum[c] - C.R_[c];
         }
     C.Urestricted_ = C.U_;
+}
+
+void FlowSolver::restrictEddyViscosity() {
+    FlowSolver& C = *coarse_;
+    const auto& m = mesh_;
+    const auto& mc = C.mesh_;
+    if (C.muT_.empty()) C.muT_.assign(mc.cellCount(), 0.0);
+    // volume average in the interior; the first ghost layer is the average of the fine ghost cells it covers
+    // (copied to the second layer, which only the next coarser level reads)
+    auto average = [&](int I, int J) {
+        Real sum = 0.0, vol = 0.0;
+        for (int b = 0; b < fj_; ++b)
+            for (int a = 0; a < fi_; ++a) {
+                const int i = fi_ * I + a, j = fj_ * J + b, f = m.cell(i, j);
+                const Real w = m.interior(i, j) ? m.volume[f] : 1.0;
+                sum += w * muT_[f];
+                vol += w;
+            }
+        return sum / vol;
+    };
+    for (int J = 0; J < mc.nj; ++J)
+        for (int I = 0; I < mc.ni; ++I) C.muT_[mc.cell(I, J)] = average(I, J);
+    for (int J = 0; J < mc.nj; ++J) {
+        C.muT_[mc.cell(-1, J)] = C.muT_[mc.cell(-2, J)] = average(-1, J);
+        // high side: fine index fi * ni is the first ghost layer
+        C.muT_[mc.cell(mc.ni, J)] = C.muT_[mc.cell(mc.ni + 1, J)] = average(mc.ni, J);
+    }
+    for (int I = 0; I < mc.ni; ++I) {
+        C.muT_[mc.cell(I, -1)] = C.muT_[mc.cell(I, -2)] = average(I, -1);
+        C.muT_[mc.cell(I, mc.nj)] = C.muT_[mc.cell(I, mc.nj + 1)] = average(I, mc.nj);
+    }
 }
 
 int FlowSolver::prolongCorrection() {

@@ -184,7 +184,8 @@ private:
     Real saRms() const;
     void saSolve(const std::vector<Real>& rhs, std::vector<Real>& x, const std::vector<Real>& jac,
                  const std::vector<std::array<Real, 4>>& coef, Real dtScale) const;
-    Real muTFace(int a, int b) const { return opt_.turbulence ? 0.5 * (muT_[a] + muT_[b]) : 0.0; }
+    // coarse multigrid levels have no nu~ equation but carry the restricted (frozen) eddy viscosity
+    Real muTFace(int a, int b) const { return muT_.empty() ? 0.0 : 0.5 * (muT_[a] + muT_[b]); }
     void approximateOperator(const std::vector<Cons>& x, std::vector<Cons>& y);  // y = (D + offdiag) x, linear
     void preconditioner(const std::vector<Cons>& b, std::vector<Cons>& x, bool prepare);
     void buildBlockJacobian();  // first-order Roe Jacobian blocks at U_ (uses W_ and dt_)
@@ -193,6 +194,7 @@ private:
     std::vector<std::array<std::array<Real, 4>, 4>> blockLineUpper_;  // factored j-lines
     int cycle(Real cfl, bool firstOrder, Real* residualBefore);   // multigrid cycle from this level down
     void restrictToCoarse(bool firstOrder);
+    void restrictEddyViscosity();
     int prolongCorrection();
     Real rms(const std::vector<Cons>& R) const;
     Vec2 cellDirection(int i, int j, int dir) const;  // unit normal of the cell's i (dir 0) or j (dir 1) line

@@ -656,5 +656,19 @@
       "residual"
     ],
     "about": "solver: as naca0012_transonic_newton, started from the coarser grid (grid_sequence = 1)"
+  },
+  "turbulent_plate_sa_mg": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/turbulent_plate.cfg",
+    "set": [
+      "integrator=lusgs",
+      "cfl=20",
+      "max_iter=300",
+      "tol=0",
+      "multigrid=2"
+    ],
+    "rtol": 1e-07,
+    "about": "solver: as turbulent_plate_sa_lusgs with 2 multigrid levels (eddy viscosity restricted, nu~ on the finest grid)"
   }
 }
