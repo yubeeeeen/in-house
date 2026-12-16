@@ -33,9 +33,9 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `low_mach_fix` | off | Rieper 저마하 보정 (LMRoe). M ≲ 0.2 정상 유동의 정확도를 마하수와 무관하게 함. LU-SGS는 `cfl = 5` 정도로 (50에서 발산). `integrator = newton`은 기본 CFL로 수렴 |
 | `body_force` | 0 0 | 단위 부피당 균일 체적력 FX FY (평균 압력 구배 −dp/dx 역할, 에너지에 f·u 일) |
 | `integrator` | lusgs | `lusgs` / `line` / `newton` / `rk4`. `line`: LU-SGS의 선 내재적 변형. j선(보통 벽 수직)마다 같은 1차 Jacobian(½(A − ωλI) − λ_v I, A는 해석적 플럭스 Jacobian)의 블록 삼중대각 시스템을 풀고, i 방향은 LU-SGS처럼 행렬 없이 대칭 Gauss–Seidel. 종횡비가 큰 점성 격자용. `newton`: 의사 과도 Newton–Krylov(GMRES, 차분 Jacobian–벡터 곱, 1차 Roe 블록 Jacobian 예조건). 비점성·점성 외부 유동에서 가장 빠름. 미분 불가능한 리미터(minmod)는 `freeze_limiter`와 함께 씀. `multigrid`와 함께 못 씀 |
-| `newton_pc` | block | Newton 예조건자: `block`(1차 Roe 블록 Jacobian, 블록 대칭 Gauss–Seidel. `low_mach_fix`가 켜져 있어도 표준 Roe로 만듦) / `lusgs` / `line`(선형화한 LU-SGS / 선 내재적 스윕) |
+| `newton_pc` | block | Newton 예조건자: `block`(1차 Roe 블록 Jacobian, 블록 대칭 Gauss–Seidel. `low_mach_fix`가 켜져 있어도 표준 Roe로 만듦) / `block-line`(같은 Jacobian에서 j-선을 정확히 풂, ν̃도 선으로 풂. 벽 격자가 조밀한 난류 계산에 권장) / `lusgs` / `line`(선형화한 LU-SGS / 선 내재적 스윕) |
 | `newton_pc_sweeps` | 2 | 예조건자의 대칭 Gauss–Seidel 횟수 |
-| `newton_krylov` | 30 | Newton 스텝당 최대 Krylov 벡터 수(재시작 없음). 대부분 30으로 충분함. 조밀한 C-격자(512, SA)는 120으로 수렴을 확인함. 메모리는 셀 수 × 벡터 수 × 2 × 40 B |
+| `newton_krylov` | 30 | Newton 스텝당 최대 Krylov 벡터 수(재시작 없음). 대부분 30으로 충분함. C-격자 SA는 `newton_pc = block-line`이면 30으로 수렴함. 메모리는 셀 수 × 벡터 수 × 2 × 40 B |
 | `newton_lin_fail` | 0.9 | GMRES의 상대 선형 잔차가 이 값보다 크게 끝나면 다음 CFL을 1/4로 줄임(하한 `cfl`). 0이면 끔 |
 | `newton_tol` | 1e-2 | GMRES 상대 허용치 |
 | `newton_cfl_max` | 1e6 (난류 1e4) | SER CFL 상한(CFL_n = CFL_(n−1) r_(n−1)/r_n, 스텝당 0.5–2배, 입력 `cfl`이 하한) |
