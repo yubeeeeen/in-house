@@ -814,6 +814,7 @@ int FlowSolver::newtonStep(Real cfl, bool firstOrder, Real* residualBefore) {
         }
     }
     lastKrylov_ = k;
+    const Real linRes = std::fabs(g[k]) / beta;
     std::vector<Real> y(k, 0.0);
     for (int q = k - 1; q >= 0; --q) {
         Real t = g[q];
@@ -856,6 +857,9 @@ int FlowSolver::newtonStep(Real cfl, bool firstOrder, Real* residualBefore) {
     }
     // CFL reduced only by the mean-flow limit: the nu~ limit is active for many steps while the boundary
     // layer grows from the free-stream level, and reducing the CFL each time kept it at the floor
+    // a failed linear solve gives a step of almost zero: the residual ratio stays 1 and SER alone would
+    // keep the CFL at the level GMRES cannot handle
+    if (opt_.newtonLinearFail > 0.0 && linRes > opt_.newtonLinearFail) newtonCfl_ = std::max(cfl, 0.25 * newtonCfl_);
     if (alphaMean < 1.0) newtonCfl_ = std::max(cfl, 0.5 * newtonCfl_ * std::max(alphaMean, 0.1));
     int bad = 0;
     for (int j = 0; j < m.nj; ++j)

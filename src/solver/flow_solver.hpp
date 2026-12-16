@@ -71,6 +71,7 @@ struct Options {
     // Newton-Krylov (Integrator::Newton): pseudo-transient continuation, (V/dt + dR/dU) dU = -R solved by
     // FGMRES with finite-difference Jacobian-vector products, preconditioned by one LU-SGS (or line) sweep.
     bool newtonLinePreconditioner = false;
+    Real newtonLinearFail = 0.9;            // > 0: CFL / 4 when GMRES ends above this relative residual
     bool newtonBlockPreconditioner = true;  // block SGS on the first-order Roe Jacobian (finite-difference blocks)
     int newtonKrylov = 30;         // Krylov vectors per step (no restart)
     int newtonPreconditionerSweeps = 2;  // symmetric Gauss-Seidel sweeps on the first-order operator

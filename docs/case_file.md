@@ -36,6 +36,7 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `newton_pc` | block | Newton 예조건자: `block`(1차 Roe 블록 Jacobian, 블록 대칭 Gauss–Seidel. `low_mach_fix`가 켜져 있어도 표준 Roe로 만듦) / `lusgs` / `line`(선형화한 LU-SGS / 선 내재적 스윕) |
 | `newton_pc_sweeps` | 2 | 예조건자의 대칭 Gauss–Seidel 횟수 |
 | `newton_krylov` | 30 | Newton 스텝당 최대 Krylov 벡터 수(재시작 없음). 30을 매 스텝 다 쓰면서 잔차가 멈추면 60으로 올림. C-격자 SA와 천음속 512 × 256이 60에서 수렴함. 메모리는 셀 수 × 벡터 수 × 2 × 40 B |
+| `newton_lin_fail` | 0.9 | GMRES의 상대 선형 잔차가 이 값보다 크게 끝나면 다음 CFL을 1/4로 줄임(하한 `cfl`). 0이면 끔 |
 | `newton_tol` | 1e-2 | GMRES 상대 허용치 |
 | `newton_cfl_max` | 1e6 (난류 1e4) | SER CFL 상한(CFL_n = CFL_(n−1) r_(n−1)/r_n, 스텝당 0.5–2배, 입력 `cfl`이 하한) |
 | `newton_max_change` | 0.2 | 한 스텝의 \|Δρ\|/ρ, \|Δp\|/p 상한(넘으면 ΔU 전체를 축소하고 CFL을 낮춤) |

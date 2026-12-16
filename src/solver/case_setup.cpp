@@ -115,6 +115,7 @@ CaseSetup setupCase(const io::Config& cfg) {
     if (pc != "lusgs" && pc != "line" && pc != "block") throw std::runtime_error("config: newton_pc = lusgs | line | block");
     o.newtonLinePreconditioner = pc == "line";
     o.newtonBlockPreconditioner = pc == "block";
+    o.newtonLinearFail = cfg.getReal("newton_lin_fail", o.newtonLinearFail);
     o.newtonKrylov = static_cast<int>(cfg.getInt("newton_krylov", o.newtonKrylov));
     o.newtonPreconditionerSweeps = static_cast<int>(cfg.getInt("newton_pc_sweeps", o.newtonPreconditionerSweeps));
     o.newtonTolerance = cfg.getReal("newton_tol", o.newtonTolerance);
