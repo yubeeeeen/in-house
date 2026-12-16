@@ -72,6 +72,7 @@ struct Options {
     // FGMRES with finite-difference Jacobian-vector products, preconditioned by one LU-SGS (or line) sweep.
     bool newtonLinePreconditioner = false;
     Real newtonLinearFail = 0.9;            // > 0: CFL / 4 when GMRES ends above this relative residual
+    bool newtonBlockLines = false;          // block line Gauss-Seidel: j-lines solved exactly, for nu~ too
     bool newtonBlockPreconditioner = true;  // block SGS on the first-order Roe Jacobian (finite-difference blocks)
     int newtonKrylov = 30;         // Krylov vectors per step (no restart)
     int newtonPreconditionerSweeps = 2;  // symmetric Gauss-Seidel sweeps on the first-order operator
@@ -179,6 +180,8 @@ private:
     void preconditioner(const std::vector<Cons>& b, std::vector<Cons>& x, bool prepare);
     void buildBlockJacobian();  // first-order Roe Jacobian blocks at U_ (uses W_ and dt_)
     void blockSgs(const std::vector<Cons>& b, std::vector<Cons>& x, int sweeps) const;
+    void blockLineSgs(const std::vector<Cons>& b, std::vector<Cons>& x, int sweeps) const;
+    std::vector<std::array<std::array<Real, 4>, 4>> blockLineUpper_;  // factored j-lines
     int cycle(Real cfl, bool firstOrder, Real* residualBefore);   // multigrid cycle from this level down
     void restrictToCoarse(bool firstOrder);
     int prolongCorrection();

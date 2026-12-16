@@ -637,7 +637,13 @@ void FlowSolver::buildBlockJacobian() {
                         for (int r = 0; r < 4; ++r) blockOff_[c][k][r][r] -= lv;
                 }
             for (int r = 0; r < 4; ++r) diag[c][r][r] += m.volume[c] / dt_[c] + sumV;
+            if (opt_.newtonBlockLines && j > 0)
+                diag[c] = sub(diag[c], mul(blockOff_[c][2], blockLineUpper_[m.cell(i, j - 1)]));
             blockDiagInv_[c] = inverse(diag[c]);
+            if (opt_.newtonBlockLines) {  // block Thomas factors of the j-line through c
+                if (j == 0 && i == 0) blockLineUpper_.assign(n, Mat4{});
+                if (j < m.nj - 1) blockLineUpper_[c] = mul(blockDiagInv_[c], blockOff_[c][3]);
+            }
         }
 }
 
@@ -665,10 +671,37 @@ void FlowSolver::blockSgs(const std::vector<Cons>& b, std::vector<Cons>& x, int 
     }
 }
 
+void FlowSolver::blockLineSgs(const std::vector<Cons>& b, std::vector<Cons>& x, int sweeps) const {
+    const auto& m = mesh_;
+    x.assign(b.size(), Cons{});
+    std::vector<Vec4> y(m.nj);
+    auto sub4 = [&](Vec4& r, const Mat4& A, const Cons& v) { r = sub(r, mul(A, Vec4{v.rho, v.rhou, v.rhov, v.rhoE})); };
+    auto line = [&](int i) {
+        for (int j = 0; j < m.nj; ++j) {
+            const int c = m.cell(i, j);
+            Vec4 r{b[c].rho, b[c].rhou, b[c].rhov, b[c].rhoE};
+            const int nb[4] = {implicitNeighbour(i - 1, j), implicitNeighbour(i + 1, j), j > 0 ? -1 : implicitNeighbour(i, -1),
+                               j < m.nj - 1 ? -1 : implicitNeighbour(i, m.nj)};
+            for (int k = 0; k < 4; ++k)
+                if (nb[k] >= 0) sub4(r, blockOff_[c][k], x[nb[k]]);
+            if (j > 0) r = sub(r, mul(blockOff_[c][2], y[j - 1]));
+            y[j] = mul(blockDiagInv_[c], r);
+        }
+        for (int j = m.nj - 2; j >= 0; --j) y[j] = sub(y[j], mul(blockLineUpper_[m.cell(i, j)], y[j + 1]));
+        for (int j = 0; j < m.nj; ++j) x[m.cell(i, j)] = {y[j][0], y[j][1], y[j][2], y[j][3]};
+    };
+    for (int s = 0; s < sweeps; ++s) {
+        for (int i = 0; i < m.ni; ++i) line(i);
+        for (int i = m.ni - 1; i >= 0; --i) line(i);
+    }
+}
+
 void FlowSolver::preconditioner(const std::vector<Cons>& b, std::vector<Cons>& x, bool prepare) {
     if (opt_.newtonBlockPreconditioner) {
         if (prepare) buildBlockJacobian();
-        blockSgs(b, x, std::max(1, opt_.newtonPreconditionerSweeps));
+        const int sweeps = std::max(1, opt_.newtonPreconditionerSweeps);
+        if (opt_.newtonBlockLines) blockLineSgs(b, x, sweeps);
+        else blockSgs(b, x, sweeps);
         return;
     }
     // x = M^-1 b, then (sweeps - 1) defect corrections x += M^-1 (b - A1 x) on the first-order operator A1

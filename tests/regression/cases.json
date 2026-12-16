@@ -608,5 +608,37 @@
       ]
     ],
     "about": "solver: NACA 0012 SA on a 48x16 C-grid, wake cut boundary, Newton-Krylov 100 steps"
+  },
+  "naca_cgrid_sa_line": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/naca_cgrid_sa.cfg",
+    "set": [
+      "max_iter=100",
+      "newton_pc=block-line"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "probes": [
+      [
+        4,
+        0
+      ],
+      [
+        24,
+        0
+      ],
+      [
+        44,
+        0
+      ],
+      [
+        24,
+        8
+      ]
+    ],
+    "about": "solver: as naca_cgrid_sa with the block line preconditioner (j-lines, nu~ too)"
   }
 }

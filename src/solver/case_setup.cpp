@@ -112,9 +112,11 @@ CaseSetup setupCase(const io::Config& cfg) {
                    : integ == "newton" ? Integrator::Newton
                                        : Integrator::RK4;
     const std::string pc = cfg.get("newton_pc", "block");
-    if (pc != "lusgs" && pc != "line" && pc != "block") throw std::runtime_error("config: newton_pc = lusgs | line | block");
+    if (pc != "lusgs" && pc != "line" && pc != "block" && pc != "block-line")
+        throw std::runtime_error("config: newton_pc = lusgs | line | block | block-line");
     o.newtonLinePreconditioner = pc == "line";
-    o.newtonBlockPreconditioner = pc == "block";
+    o.newtonBlockPreconditioner = pc == "block" || pc == "block-line";
+    o.newtonBlockLines = pc == "block-line";
     o.newtonLinearFail = cfg.getReal("newton_lin_fail", o.newtonLinearFail);
     o.newtonKrylov = static_cast<int>(cfg.getInt("newton_krylov", o.newtonKrylov));
     o.newtonPreconditionerSweeps = static_cast<int>(cfg.getInt("newton_pc_sweeps", o.newtonPreconditionerSweeps));

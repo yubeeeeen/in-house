@@ -196,6 +196,32 @@ void FlowSolver::saSolve(const std::vector<Real>& rhs, std::vector<Real>& x, con
             if (coef[c][k] != 0.0) r += coef[c][k] * x[implicitNeighbour(i + di[k], j + dj[k])];
         x[c] = r / (m.volume[c] / (dtScale * dt_[c]) + jac[c]);
     };
+    if (opt_.integrator == Integrator::Newton && opt_.newtonBlockLines) {  // symmetric line Gauss-Seidel, each j-line solved exactly
+        std::vector<Real> up(m.nj), y(m.nj);
+        auto line = [&](int i) {
+            for (int j = 0; j < m.nj; ++j) {
+                const int c = m.cell(i, j);
+                Real r = rhs[c], d = m.volume[c] / (dtScale * dt_[c]) + jac[c];
+                for (int k = 0; k < 4; ++k) {
+                    if (coef[c][k] == 0.0 || (k == 2 && j > 0) || (k == 3 && j < m.nj - 1)) continue;
+                    r += coef[c][k] * x[implicitNeighbour(i + di[k], j + dj[k])];
+                }
+                if (j > 0) {
+                    r += coef[c][2] * y[j - 1];
+                    d -= coef[c][2] * up[j - 1];
+                }
+                y[j] = r / d;
+                up[j] = coef[c][3] / d;
+            }
+            for (int j = m.nj - 2; j >= 0; --j) y[j] += up[j] * y[j + 1];
+            for (int j = 0; j < m.nj; ++j) x[m.cell(i, j)] = y[j];
+        };
+        for (int s = 0; s < opt_.saSweeps; ++s) {
+            for (int i = 0; i < m.ni; ++i) line(i);
+            for (int i = m.ni - 1; i >= 0; --i) line(i);
+        }
+        return;
+    }
     for (int s = 0; s < opt_.saSweeps; ++s) {
         for (int j = 0; j < m.nj; ++j)
             for (int i = 0; i < m.ni; ++i) relax(i, j);

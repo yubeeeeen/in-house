@@ -102,7 +102,7 @@ TEST_CASE("SA in the solver: wall distance, wall boundary condition, uniform flo
 }
 
 TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled LU-SGS solution") {
-    auto solve = [](solver::Integrator integ, long& iterations) {
+    auto solve = [](solver::Integrator integ, long& iterations, bool lines = false) {
         bc::Conditions c;
         c.freeStream = {1.0, 0.2, 0.0, 1.0 / 1.4};
         c.segments = {{bc::Side::JMin, 0, 4, bc::Type::Symmetry},
@@ -117,6 +117,7 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
         o.integrator = integ;
         o.cfl = 20;
         o.newtonCflMax = 1e4;
+        o.newtonBlockLines = lines;
         o.recon.limiter = reconstruction::Limiter::None;
         auto s = std::make_unique<solver::FlowSolver>(mesh::cartesianMesh(20, 16, -0.25, 1.0, 0.0, 0.5, 1.0, 1000.0), c,
                                                       GasModel{1.4}, v, o);
@@ -140,6 +141,18 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
     MESSAGE("max |du| " << du << ", max |dnu~| / max nu~ " << dnut / nutMax);
     CHECK(du < 1e-8);
     CHECK(dnut < 1e-6 * nutMax);
+    // block line preconditioner (j-lines solved exactly, nu~ too): same solution
+    long nB = 0;
+    const auto d = solve(solver::Integrator::Newton, nB, true);
+    Real diff = 0.0;
+    for (int j = 0; j < 16; ++j)
+        for (int i = 0; i < 20; ++i) {
+            const int c = d->mesh().cell(i, j);
+            diff = std::max(diff, std::fabs(d->primitive()[c].u - a->primitive()[c].u));
+        }
+    MESSAGE("Newton with block lines " << nB << " steps, max |du| " << diff);
+    CHECK(nB < 300);
+    CHECK(diff < 1e-9);
 }
 
 TEST_CASE("wake cut (C-grid): ghosts are the cells across the cut, and the cut-face fluxes cancel") {
