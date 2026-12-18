@@ -103,7 +103,7 @@ TEST_CASE("SA in the solver: wall distance, wall boundary condition, uniform flo
 
 TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled LU-SGS solution") {
     auto solve = [](solver::Integrator integ, long& iterations, bool lines = false, int sequence = 0,
-                    int multigrid = 1) {
+                    int multigrid = 1, Real physicalDt = 0.0) {
         bc::Conditions c;
         c.freeStream = {1.0, 0.2, 0.0, 1.0 / 1.4};
         c.segments = {{bc::Side::JMin, 0, 4, bc::Type::Symmetry},
@@ -120,6 +120,8 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
         o.newtonCflMax = 1e4;
         o.newtonBlockLines = lines;
         o.multigridLevels = multigrid;
+        o.physicalDt = physicalDt;
+        o.bdfOrder = 1;
         o.recon.limiter = reconstruction::Limiter::None;
         auto s = std::make_unique<solver::FlowSolver>(mesh::cartesianMesh(20, 16, -0.25, 1.0, 0.0, 0.5, 1.0, 1000.0), c,
                                                       GasModel{1.4}, v, o);
@@ -130,6 +132,12 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
             CHECK(g.mesh().ni == (levels == sequence ? 10 : 5));  // coarsest first
         });
         CHECK(levels == sequence);
+        if (physicalDt > 0.0) {
+            // dual time (URANS path): march in physical time to the steady state
+            iterations = 0;
+            for (int k = 0; k < 60; ++k) iterations += s->advanceTime(40, 1e-8);
+            return s;
+        }
         iterations = s->run(30000, 1e-10);
         return s;
     };
@@ -187,6 +195,20 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
     CHECK(nM < nL);
     CHECK(diffM < 1e-8);
     CHECK(nutM < 1e-6 * nutMax);
+    // dual time stepping with SA (BDF1, large dt): the time terms of U and nu~ vanish at the steady state
+    long nT = 0;
+    const auto h = solve(solver::Integrator::Newton, nT, false, 0, 1, 1e3);
+    Real diffT = 0.0, nutT = 0.0;
+    for (int j = 0; j < 16; ++j)
+        for (int i = 0; i < 20; ++i) {
+            const int c = h->mesh().cell(i, j);
+            diffT = std::max(diffT, std::fabs(h->primitive()[c].u - a->primitive()[c].u));
+            nutT = std::max(nutT, std::fabs(h->nuTilde()[c] - a->nuTilde()[c]));
+        }
+    MESSAGE("dual time (60 steps of dt 1e3) " << nT << " inner iterations, max |du| " << diffT << ", nu~ " << nutT / nutMax);
+    CHECK(h->timeStep() == 60);
+    CHECK(diffT < 1e-8);
+    CHECK(nutT < 1e-6 * nutMax);
 }
 
 TEST_CASE("wake cut (C-grid): ghosts are the cells across the cut, and the cut-face fluxes cancel") {
