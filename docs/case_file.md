@@ -31,6 +31,8 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `variables`, `venkat_k` | primitive, 5 | 제한 변수(primitive/characteristic), Venkatakrishnan K |
 | `entropy_fix` | 0.1 | Harten 엔트로피 보정 계수 (0이면 끔) |
 | `low_mach_fix` | off | Rieper 저마하 보정 (LMRoe). M ≲ 0.2 정상 유동의 정확도를 마하수와 무관하게 함. LU-SGS는 `cfl = 5` 정도로 (50에서 발산). `integrator = newton`은 기본 CFL로 수렴 |
+| `flux` | roe | 비점성 면 플럭스: `roe` / `hllc`(Toro, Batten 파속) / `ausm+up`(Liou 2006). Newton 예조건자는 항상 Roe Jacobian을 씀 |
+| `ausm_mach_cutoff` | `ref_velocity`(보통 `mach`) | AUSM+-up 저마하 스케일링의 차단 마하수 M∞. 0 이하이면 스케일링 없음(fa = 1) |
 | `body_force` | 0 0 | 단위 부피당 균일 체적력 FX FY (평균 압력 구배 −dp/dx 역할, 에너지에 f·u 일) |
 | `integrator` | lusgs | `lusgs` / `line` / `newton` / `rk4`. `line`: LU-SGS의 선 내재적 변형. j선(보통 벽 수직)마다 같은 1차 Jacobian(½(A − ωλI) − λ_v I, A는 해석적 플럭스 Jacobian)의 블록 삼중대각 시스템을 풀고, i 방향은 LU-SGS처럼 행렬 없이 대칭 Gauss–Seidel. 종횡비가 큰 점성 격자용. `newton`: 의사 과도 Newton–Krylov(GMRES, 차분 Jacobian–벡터 곱, 1차 Roe 블록 Jacobian 예조건). 비점성·점성 외부 유동에서 가장 빠름. 미분 불가능한 리미터(minmod)는 `freeze_limiter`와 함께 씀. `multigrid`와 함께 못 씀 |
 | `newton_pc` | block | Newton 예조건자: `block`(1차 Roe 블록 Jacobian, 블록 대칭 Gauss–Seidel. `low_mach_fix`가 켜져 있어도 표준 Roe로 만듦) / `block-line`(같은 Jacobian에서 j-선을 정확히 풂, ν̃도 선으로 풂. 벽 격자가 조밀한 난류 계산에 권장) / `lusgs` / `line`(선형화한 LU-SGS / 선 내재적 스윕) |

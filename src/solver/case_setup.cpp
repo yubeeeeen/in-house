@@ -104,6 +104,13 @@ CaseSetup setupCase(const io::Config& cfg) {
     o.recon.venkatK = cfg.getReal("venkat_k", o.recon.venkatK);
     o.roe.entropyFixFactor = cfg.getReal("entropy_fix", o.roe.entropyFixFactor);
     o.roe.lowMachFix = cfg.getBool("low_mach_fix", false);
+    const std::string fl = cfg.get("flux", "roe");
+    if (fl == "roe") o.flux = FluxScheme::Roe;
+    else if (fl == "hllc") o.flux = FluxScheme::HLLC;
+    else if (fl == "ausm+up" || fl == "ausmup") o.flux = FluxScheme::AusmUp;
+    else throw std::runtime_error("config: flux = roe | hllc | ausm+up");
+    // AUSM+-up low-Mach scaling: cut-off at the free-stream (or reference) Mach number
+    o.ausm.machInf = cfg.getReal("ausm_mach_cutoff", c.refVelocity);
     const std::string integ = cfg.get("integrator", "lusgs");
     if (integ != "lusgs" && integ != "rk4" && integ != "line" && integ != "newton")
         throw std::runtime_error("config: integrator = lusgs | line | newton | rk4");

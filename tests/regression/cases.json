@@ -683,5 +683,54 @@
       "cm",
       "residual"
     ]
+  },
+  "naca0012_transonic_hllc": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/naca0012_transonic.cfg",
+    "set": [
+      "integrator=newton",
+      "max_iter=150",
+      "tol=1e-10",
+      "flux=hllc"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: as naca0012_transonic_newton with flux = hllc"
+  },
+  "naca0012_transonic_ausmup": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/naca0012_transonic.cfg",
+    "set": [
+      "integrator=newton",
+      "max_iter=150",
+      "tol=1e-10",
+      "flux=ausm+up"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: as naca0012_transonic_newton with flux = ausm+up"
+  },
+  "cylinder_lowmach_ausmup": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/cylinder_lowmach.cfg",
+    "set": [
+      "integrator=newton",
+      "cfl=50",
+      "max_iter=150",
+      "tol=1e-10",
+      "flux=ausm+up"
+    ],
+    "rtol": 1e-06,
+    "ignore": [
+      "residual"
+    ],
+    "about": "solver: as cylinder_lowmach_newton with flux = ausm+up"
   }
 }

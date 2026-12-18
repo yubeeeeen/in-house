@@ -33,7 +33,7 @@ if(CFD2D_NATIVE)
 endif()
 
 # ---- library: one target per module as modules are added ----
-add_library(cfd2d_flux src/flux/roe.cpp)
+add_library(cfd2d_flux src/flux/roe.cpp src/flux/riemann.cpp)
 target_include_directories(cfd2d_flux PUBLIC src)
 target_compile_options(cfd2d_flux PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -82,7 +82,7 @@ endif()
 if(CFD2D_BUILD_TESTS)
   enable_testing()
   add_executable(cfd2d_tests tests/test_main.cpp tests/test_gas.cpp tests/test_roe.cpp tests/test_muscl.cpp tests/test_diagnostics.cpp
-                 tests/test_partition.cpp tests/test_solver_modules.cpp tests/test_turbulence.cpp tests/test_unsteady.cpp)
+                 tests/test_partition.cpp tests/test_solver_modules.cpp tests/test_turbulence.cpp tests/test_unsteady.cpp tests/test_flux_riemann.cpp)
   target_include_directories(cfd2d_tests PRIVATE third_party verification)
   target_link_libraries(cfd2d_tests PRIVATE cfd2d_flux cfd2d_reconstruction cfd2d_parallel cfd2d_solver)
   target_compile_options(cfd2d_tests PRIVATE -Wall -Wextra)

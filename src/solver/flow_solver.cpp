@@ -349,7 +349,11 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
         if (wall) {
             F = wallFlux(interiorRight ? st.right : st.left, S, uw, interiorRight, gas_, pWall);
         } else {
-            F = flux::roeFlux(st.left, st.right, S, gas_, opt_.roe);
+            switch (opt_.flux) {
+                case FluxScheme::Roe: F = flux::roeFlux(st.left, st.right, S, gas_, opt_.roe); break;
+                case FluxScheme::HLLC: F = flux::hllcFlux(st.left, st.right, S, gas_); break;
+                case FluxScheme::AusmUp: F = flux::ausmUpFlux(st.left, st.right, S, gas_, opt_.ausm); break;
+            }
         }
         if (visc_.enabled()) {
             const auto gf = viscous::faceGradient(W_[L], W_[Rc], grad_[L], grad_[Rc], m.centroid[L], m.centroid[Rc], gas_.gamma);

@@ -24,6 +24,7 @@
 #pragma once
 
 #include "bc/boundary.hpp"
+#include "flux/riemann.hpp"
 #include "flux/roe.hpp"
 #include "mesh/structured_mesh.hpp"
 #include "reconstruction/muscl.hpp"
@@ -35,6 +36,8 @@
 #include <vector>
 
 namespace cfd2d::solver {
+
+enum class FluxScheme { Roe, HLLC, AusmUp };
 
 enum class Integrator { RK4, LUSGS, LineImplicit, Newton };  // LineImplicit: LU-SGS with implicit j-lines
 
@@ -54,6 +57,8 @@ struct Options {
     int freezeStall = 0;
     reconstruction::MusclOptions recon{};  // limiter, variables, Venkatakrishnan K
     flux::RoeOptions roe{};
+    FluxScheme flux = FluxScheme::Roe;  // inviscid face flux (the Newton preconditioner always uses Roe)
+    flux::AusmOptions ausm{};
     Integrator integrator = Integrator::LUSGS;
     Real cfl = 10.0;          // target CFL number
     Real cflStart = 1.0;      // CFL of the first iteration ...
