@@ -52,7 +52,8 @@ def geometric(n, first, total):
     lo, hi = (1.0 + 1e-12, 10.0) if first * n < total else (1e-6, 1.0 - 1e-12)
     for _ in range(200):
         r = 0.5 * (lo + hi)
-        s = first * (r**n - 1.0) / (r - 1.0)
+        # r**n overflows for large n with r near the upper bracket: the sum is then larger than any total
+        s = math.inf if n * math.log(r) > 700.0 else first * (r**n - 1.0) / (r - 1.0)
         if (s > total) == (first * n < total):
             hi = r
         else:
