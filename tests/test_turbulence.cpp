@@ -135,7 +135,7 @@ TEST_CASE("SA: strongly coupled Newton-Krylov converges to the loosely coupled L
         if (physicalDt > 0.0) {
             // dual time (URANS path): march in physical time to the steady state
             iterations = 0;
-            for (int k = 0; k < 60; ++k) iterations += s->advanceTime(40, 1e-8);
+            for (int k = 0; k < 60; ++k) iterations += s->advanceTime(40, 1e-8, nullptr, 1e-12);
             return s;
         }
         iterations = s->run(30000, 1e-10);

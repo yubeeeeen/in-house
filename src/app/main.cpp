@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
                     if (r0 < 0.0) r0 = mon.residual;
                     r1 = mon.residual;
                     return true;
-                });
+                }, c.innerAbsTol);
                 innerTotal += inner;
                 solver::Coefficients k{0, 0, 0};
                 if (hasWalls) k = solver::coefficients(s.loads(c.momentPoint), c);

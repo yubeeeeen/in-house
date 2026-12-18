@@ -1142,7 +1142,8 @@ Monitor FlowSolver::iterate() {
     return mon;
 }
 
-long FlowSolver::advanceTime(long innerMax, Real innerTol, const std::function<bool(const Monitor&)>& onIteration) {
+long FlowSolver::advanceTime(long innerMax, Real innerTol, const std::function<bool(const Monitor&)>& onIteration,
+                             Real innerAbsTol) {
     if (!(opt_.physicalDt > 0.0)) throw std::runtime_error("solver: advanceTime needs a physical time step");
     if (timeLevels_ >= 1) {
         Unm1_ = Un_;
@@ -1165,6 +1166,7 @@ long FlowSolver::advanceTime(long innerMax, Real innerTol, const std::function<b
         if (onIteration && !onIteration(mon)) break;
         const bool turbDone = !opt_.turbulence || firstT <= 0.0 || mon.turbResidual / firstT <= innerTol;
         if (turbDone && first > 0.0 && mon.residual / first <= innerTol) break;
+        if (innerAbsTol > 0.0 && mon.residual <= innerAbsTol && (!opt_.turbulence || mon.turbResidual <= innerAbsTol)) break;
     }
     time_ += opt_.physicalDt;
     ++timeStep_;

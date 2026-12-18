@@ -178,6 +178,7 @@ CaseSetup setupCase(const io::Config& cfg) {
     if ((o.physicalDt > 0.0) != (c.timeSteps > 0)) throw std::runtime_error("config: a time-accurate run needs time_step (or time_step_s) and time_steps");
     c.innerIter = cfg.getInt("inner_iter", c.innerIter);
     c.innerTol = cfg.getReal("inner_tol", c.innerTol);
+    c.innerAbsTol = cfg.getReal("inner_abs_tol", c.innerAbsTol);
     c.snapshotEvery = static_cast<int>(cfg.getInt("snapshot_every", 0));
 
     c.solver = std::make_unique<FlowSolver>(buildGrid(cfg), bcs, gas, visc, o);

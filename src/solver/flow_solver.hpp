@@ -130,7 +130,9 @@ public:
     // of the chosen integrator solve R(U) + V (a0 U - a1 U^n + a2 U^(n-1)) / dt = 0 (BDF2: 3/2, 2, 1/2)
     // until the residual of this equation has dropped by innerTol (relative to the largest of this step)
     // or after innerMax iterations. Returns the inner iterations; onIteration may return false to stop.
-    long advanceTime(long innerMax, Real innerTol, const std::function<bool(const Monitor&)>& onIteration = nullptr);
+    // innerAbsTol > 0: also stop once the residual (and the nu~ residual) is at or below it.
+    long advanceTime(long innerMax, Real innerTol, const std::function<bool(const Monitor&)>& onIteration = nullptr,
+                     Real innerAbsTol = 0.0);
     Real time() const { return time_; }          // physical time (nondimensional)
     long timeStep() const { return timeStep_; }  // completed physical steps
 

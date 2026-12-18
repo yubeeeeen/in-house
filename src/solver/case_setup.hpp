@@ -29,6 +29,7 @@ struct CaseSetup {
     long timeSteps = 0;
     long innerIter = 30;
     Real innerTol = 1e-3;
+    Real innerAbsTol = 0.0;      // inner iterations also stop at this residual (0: off)
     int snapshotEvery = 0;       // write VTK every this many steps (0: only at the end)
     Real refLengthM = 1.0;       // dimensional reference length [m] and free-stream temperature [K]:
     Real temperatureK = 288.15;  // physical time t [s] = t* L / a_inf, a_inf = sqrt(gamma R T)

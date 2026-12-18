@@ -43,6 +43,7 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `time_steps` | 0 | 물리 시간 스텝 수. 시간 정확 계산이면 `max_iter`, `tol` 대신 아래 안쪽 반복 설정을 씀 |
 | `time_order` | 2 | 1 = 내재적 Euler, 2 = BDF2(첫 스텝만 BDF1). 안쪽 반복은 `integrator`로 풂(Newton 권장, 다중격자와 함께 못 씀) |
 | `inner_iter` / `inner_tol` | 30 / 1e-3 | 스텝마다 안쪽(의사 시간) 반복의 최대 수 / 그 스텝 최대 잔차 대비 상대 감소. Newton이면 `cfl`, `cfl_start`를 1e4 정도로 크게 둠(물리 시간 항이 대각을 키움) |
+| `inner_abs_tol` | 0 | 안쪽 반복을 이 잔차(밀도, ν̃) 이하에서도 멈춤. 정상 상태에 가까운 흐름에서 상대 기준을 채우지 못해 상한까지 도는 것을 막음 (0: 끔) |
 | `ref_length_m` / `temperature_k` | 1 / 288.15 | 초 단위 시간 환산: t[s] = t* L / a∞, a∞ = √(γ R T∞), R = 287.05 |
 | `snapshot_every` | 0 | 이 스텝마다 `OUTPUT_000123.vtk`를 씀(0: 끝에서만) |
 | `newton_tol` | 1e-2 | GMRES 상대 허용치 |
