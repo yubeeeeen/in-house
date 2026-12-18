@@ -218,6 +218,10 @@ def annulus(a):
     # the last i-line repeats the first (periodic O-grid)
     # --half: upper half (theta from pi down to 0), i-boundaries on the x-axis (symmetry planes)
     th = math.pi - np.linspace(0.0, math.pi, a.ni + 1) if a.half else -np.linspace(0.0, 2.0 * math.pi, a.ni + 1)
+    if not a.half:
+        # --rotate: turns the grid by this fraction of a cell, so that it is not mirror-symmetric about the
+        # x-axis (a symmetric grid keeps a symmetric wake for a long time before vortex shedding starts)
+        th = th - a.rotate * 2.0 * math.pi / a.ni
     r = a.r1 + (geometric(a.nj, a.wall, a.r2 - a.r1) if a.wall > 0 else np.linspace(0.0, a.r2 - a.r1, a.nj + 1))
     x = r[:, None] * np.cos(th)[None, :]
     y = r[:, None] * np.sin(th)[None, :]
@@ -288,6 +292,7 @@ def main():
     p.add_argument("--r1", type=float, default=1.0)
     p.add_argument("--r2", type=float, default=2.0)
     p.add_argument("--wall", type=float, default=0.0)
+    p.add_argument("--rotate", type=float, default=0.0, help="turn by this fraction of a cell (full annulus)")
     p.add_argument("--half", action="store_true")
     p.set_defaults(fn=annulus)
     a = ap.parse_args()

@@ -39,6 +39,12 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `newton_lin_fail` | 0.9 | GMRES의 상대 선형 잔차가 이 값보다 크게 끝나면 다음 CFL을 1/4로 줄임(하한 `cfl`). 0이면 끔 |
 | `grid_sequence` | 0 | 먼저 풀 거친 격자 단계 수(격자선을 하나씩 건너뜀, 같은 기법). 해를 보간해 다음 격자의 초기값으로 씀. 수렴 판정 기준은 균일류에서 출발할 때와 같음 |
 | `grid_sequence_tol` / `grid_sequence_max_iter` | 1e-4 / 500 | 거친 격자 풀이를 멈추는 상대 잔차 / 최대 반복 수 |
+| `time_step` / `time_step_s` | 0 | 시간 정확 계산(dual time stepping)의 물리 시간 간격. `time_step`은 무차원(L/a∞), `time_step_s`는 초 단위(`ref_length_m`, `temperature_k`로 환산). 0이면 정상 계산 |
+| `time_steps` | 0 | 물리 시간 스텝 수. 시간 정확 계산이면 `max_iter`, `tol` 대신 아래 안쪽 반복 설정을 씀 |
+| `time_order` | 2 | 1 = 내재적 Euler, 2 = BDF2(첫 스텝만 BDF1). 안쪽 반복은 `integrator`로 풂(Newton 권장, 다중격자와 함께 못 씀) |
+| `inner_iter` / `inner_tol` | 30 / 1e-3 | 스텝마다 안쪽(의사 시간) 반복의 최대 수 / 그 스텝 최대 잔차 대비 상대 감소. Newton이면 `cfl`, `cfl_start`를 1e4 정도로 크게 둠(물리 시간 항이 대각을 키움) |
+| `ref_length_m` / `temperature_k` | 1 / 288.15 | 초 단위 시간 환산: t[s] = t* L / a∞, a∞ = √(γ R T∞), R = 287.05 |
+| `snapshot_every` | 0 | 이 스텝마다 `OUTPUT_000123.vtk`를 씀(0: 끝에서만) |
 | `newton_tol` | 1e-2 | GMRES 상대 허용치 |
 | `newton_cfl_max` | 1e6 (난류 1e4) | SER CFL 상한(CFL_n = CFL_(n−1) r_(n−1)/r_n, 스텝당 0.5–2배, 입력 `cfl`이 하한) |
 | `newton_max_change` | 0.2 | 한 스텝의 \|Δρ\|/ρ, \|Δp\|/p 상한(넘으면 ΔU 전체를 축소하고 CFL을 낮춤) |
@@ -90,6 +96,7 @@ build/cfd2d CASE.cfg [key=value ...]     # 명령행의 key=value가 파일 값�
 | `OUTPUT_cells.csv` | 셀 중심 i, j, x, y, rho, u, v, p, 밀도 잔차 R/V (잔차가 큰 곳 찾기) |
 | `OUTPUT_surface.csv` | 벽 면마다 x, y, 법선, Cp, Cf, 경계 번호 |
 | `OUTPUT_history.csv` | 10회마다 잔차, CL, CD, 양성 보정 셀 수 |
+| `OUTPUT_unsteady.csv` | 시간 정확 계산: 물리 스텝마다 시간(초, 무차원), 안쪽 반복 수, 안쪽 잔차 처음/끝, CL, CD, CM. 방출 주파수는 `tools/validation/strouhal.py` |
 | `OUTPUT_summary.txt` | 반복 수, 최종 잔차, CL, CD, CM |
 
 ## 예제

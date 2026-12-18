@@ -670,5 +670,18 @@
     ],
     "rtol": 1e-07,
     "about": "solver: as turbulent_plate_sa_lusgs with 2 multigrid levels (eddy viscosity restricted, nu~ on the finest grid)"
+  },
+  "cylinder_unsteady": {
+    "kind": "solver",
+    "exe": "cfd2d",
+    "case": "tests/regression/solver/cylinder_unsteady.cfg",
+    "set": [],
+    "rtol": 1e-06,
+    "about": "solver: laminar cylinder Re 100, dual time stepping (BDF2), 10 physical steps",
+    "ignore": [
+      "cl",
+      "cm",
+      "residual"
+    ]
   }
 }

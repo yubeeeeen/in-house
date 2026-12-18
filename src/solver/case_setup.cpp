@@ -166,6 +166,20 @@ CaseSetup setupCase(const io::Config& cfg) {
     c.gridSequenceTol = cfg.getReal("grid_sequence_tol", c.gridSequenceTol);
     c.gridSequenceMaxIter = cfg.getInt("grid_sequence_max_iter", c.gridSequenceMaxIter);
 
+    // time-accurate: time_step in seconds (with ref_length_m, temperature_k) or in units of L / a_inf
+    c.refLengthM = cfg.getReal("ref_length_m", c.refLengthM);
+    c.temperatureK = cfg.getReal("temperature_k", c.temperatureK);
+    if (cfg.has("time_step_s") && cfg.has("time_step")) throw std::runtime_error("config: give time_step or time_step_s, not both");
+    if (cfg.has("time_step_s")) o.physicalDt = cfg.getReal("time_step_s", 0.0) / c.secondsPerUnit(gas.gamma);
+    else o.physicalDt = cfg.getReal("time_step", 0.0);
+    o.bdfOrder = static_cast<int>(cfg.getInt("time_order", 2));
+    if (o.bdfOrder != 1 && o.bdfOrder != 2) throw std::runtime_error("config: time_order = 1 | 2");
+    c.timeSteps = cfg.getInt("time_steps", 0);
+    if ((o.physicalDt > 0.0) != (c.timeSteps > 0)) throw std::runtime_error("config: a time-accurate run needs time_step (or time_step_s) and time_steps");
+    c.innerIter = cfg.getInt("inner_iter", c.innerIter);
+    c.innerTol = cfg.getReal("inner_tol", c.innerTol);
+    c.snapshotEvery = static_cast<int>(cfg.getInt("snapshot_every", 0));
+
     c.solver = std::make_unique<FlowSolver>(buildGrid(cfg), bcs, gas, visc, o);
     const std::string init = cfg.get("initial", "freestream");
     if (init == "freestream") c.solver->initialize(bcs.freeStream);

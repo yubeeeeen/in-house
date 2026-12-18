@@ -4,6 +4,7 @@
 #include "io/config.hpp"
 #include "solver/flow_solver.hpp"
 
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -24,6 +25,14 @@ struct CaseSetup {
     int gridSequence = 0;       // number of coarser grids solved first (0 = off)
     Real gridSequenceTol = 1e-4;  // relative residual drop of the coarse solves
     long gridSequenceMaxIter = 500;
+    // time-accurate run (time_step > 0): physical steps, inner iterations per step and their relative drop
+    long timeSteps = 0;
+    long innerIter = 30;
+    Real innerTol = 1e-3;
+    int snapshotEvery = 0;       // write VTK every this many steps (0: only at the end)
+    Real refLengthM = 1.0;       // dimensional reference length [m] and free-stream temperature [K]:
+    Real temperatureK = 288.15;  // physical time t [s] = t* L / a_inf, a_inf = sqrt(gamma R T)
+    Real secondsPerUnit(Real gamma) const { return refLengthM / std::sqrt(gamma * 287.05 * temperatureK); }
 
     Real dynamicPressure() const { return 0.5 * refVelocity * refVelocity; }  // rho_inf = 1
 };

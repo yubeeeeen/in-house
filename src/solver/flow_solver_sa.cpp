@@ -166,6 +166,10 @@ void FlowSolver::saResidual() {
             const Real h = 1e-6 * (std::fabs(nut_[c]) + nuc);
             const Real dsrc = (turbulence::source(nut_[c] + h, nuc, Sv, dw, opt_.saFt2) - src) / h;
             R -= V * (C::cb2 / C::sigma * dot(nutGrad_[c], nutGrad_[c]) + src);
+            if (dualTime()) {
+                R += V / opt_.physicalDt * timeDerivative(nut_[c], nutn_[c], nutnm1_[c]);
+                jac += timeDiagonal(c);
+            }
             nutRes_[c] = R;
             nutJac_[c] = jac + V * std::max(0.0, -dsrc);
         }

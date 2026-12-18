@@ -114,6 +114,8 @@ FlowSolver::FlowSolver(mesh::StructuredMesh mesh, bc::Conditions bcs, GasModel g
             throw std::runtime_error("solver: turbulence with integrator = newton does not combine with multigrid");
         initTurbulence();
     }
+    if (opt_.physicalDt > 0.0 && opt_.multigridLevels > 1)
+        throw std::runtime_error("solver: dual time stepping does not combine with multigrid yet");
     fi_ = mesh::coarseningFactor(mesh_.ni);
     fj_ = mesh::coarseningFactor(mesh_.nj);
     if (opt_.multigridLevels > 1 && fi_ * fj_ > 1 && bc::canCoarsen(bcs_, fi_, fj_)) {
@@ -137,6 +139,9 @@ void FlowSolver::initialize(const std::function<Prim(Vec2)>& W) {
             U_[c] = gas_.toConservative(W(mesh_.centroid[c]));
         }
     iter_ = 0;
+    timeLevels_ = 0;
+    time_ = 0.0;
+    timeStep_ = 0;
     referenceResidual_ = referenceTurb_ = -1.0;
     newtonCfl_ = 0.0;
     newtonResidualPrev_ = 0.0;
@@ -388,6 +393,7 @@ void FlowSolver::residual(const std::vector<Cons>& U, std::vector<Cons>& R, bool
                 r = r - m.volume[c] * Cons{0.0, f.x, f.y, f.x * W.u + f.y * W.v};
             }
             if (!forcing_.empty()) r = r + forcing_[c];
+            if (dualTime()) r = r + (m.volume[c] / opt_.physicalDt) * timeDerivative(U[c], Un_[c], Unm1_[c]);
             R[c] = r;
         }
 }
@@ -460,7 +466,7 @@ void FlowSolver::implicitSolve(const std::vector<Cons>& rhsIn, std::vector<Cons>
                 sum += lambda_[c][k];
                 sumV += lambdaV_[c][k];
             }
-            diag_[c] = m.volume[c] / dt_[c] + 0.5 * omega * sum + sumV;
+            diag_[c] = m.volume[c] / dt_[c] + timeDiagonal(c) + 0.5 * omega * sum + sumV;
         }
     // off-diagonal block times dU of interior neighbour nb, seen from cell c through face k
     // linear: A(U_nb) x_nb (a fixed linear operator, for use as a Krylov preconditioner); otherwise the flux
@@ -699,7 +705,7 @@ void FlowSolver::buildBlockJacobian() {
                     if (implicitNeighbour(i + di[k], j + dj[k]) >= 0)
                         for (int r = 0; r < 4; ++r) blockOff_[c][k][r][r] -= lv;
                 }
-            for (int r = 0; r < 4; ++r) diag[c][r][r] += m.volume[c] / dt_[c] + sumV;
+            for (int r = 0; r < 4; ++r) diag[c][r][r] += m.volume[c] / dt_[c] + timeDiagonal(c) + sumV;
             if (opt_.newtonBlockLines && j > 0)
                 diag[c] = sub(diag[c], mul(blockOff_[c][2], blockLineUpper_[m.cell(i, j - 1)]));
             blockDiagInv_[c] = inverse(diag[c]);
@@ -1126,7 +1132,7 @@ Monitor FlowSolver::iterate() {
     mon.frozen = freeze_ != Freeze::Off;
     if (opt_.turbulence)
         mon.turbResidual = opt_.integrator == Integrator::Newton ? turbResidualLast_ : turbulenceStep();
-    if (totalMassFixed()) {
+    if (totalMassFixed() && opt_.physicalDt <= 0.0) {
         // u and T unchanged, rho and p scaled: selects the member of the steady family with the initial mass
         const Real f = massTarget_ / totalMass();
         for (int j = 0; j < mesh_.nj; ++j)
@@ -1134,6 +1140,36 @@ Monitor FlowSolver::iterate() {
     }
     ++iter_;
     return mon;
+}
+
+long FlowSolver::advanceTime(long innerMax, Real innerTol, const std::function<bool(const Monitor&)>& onIteration) {
+    if (!(opt_.physicalDt > 0.0)) throw std::runtime_error("solver: advanceTime needs a physical time step");
+    if (timeLevels_ >= 1) {
+        Unm1_ = Un_;
+        if (opt_.turbulence) nutnm1_ = nutn_;
+    }
+    Un_ = U_;
+    if (opt_.turbulence) nutn_ = nut_;
+    timeLevels_ = std::min(timeLevels_ + 1, std::clamp(opt_.bdfOrder, 1, 2));
+    if (Unm1_.empty()) Unm1_ = Un_;
+    if (opt_.turbulence && nutnm1_.empty()) nutnm1_ = nutn_;
+    newtonCfl_ = 0.0;  // pseudo-time CFL restarts from the input CFL in every physical step
+    newtonResidualPrev_ = 0.0;
+    Real first = -1.0, firstT = -1.0;
+    long n = 0;
+    while (n < innerMax) {
+        const Monitor mon = iterate();
+        ++n;
+        first = std::max(first, mon.residual);
+        firstT = std::max(firstT, mon.turbResidual);
+        if (onIteration && !onIteration(mon)) break;
+        const bool turbDone = !opt_.turbulence || firstT <= 0.0 || mon.turbResidual / firstT <= innerTol;
+        if (turbDone && first > 0.0 && mon.residual / first <= innerTol) break;
+    }
+    time_ += opt_.physicalDt;
+    ++timeStep_;
+    computeResidual();
+    return n;
 }
 
 long FlowSolver::run(long maxIter, Real relTol, Real absTol, const std::function<bool(const Monitor&)>& onIteration) {

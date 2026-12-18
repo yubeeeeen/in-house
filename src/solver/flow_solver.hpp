@@ -81,6 +81,10 @@ struct Options {
     Real newtonMaxChange = 0.2;    // update damped to |d rho| / rho, |d p| / p <= this
     Real newtonMaxChangeTurb = 1.0;  // and |d nu~| <= this max(|nu~|, nu)
     Real multigridDamping = 0.7;  // factor on the prolonged coarse-grid correction (< 1: robust with shocks)
+    // Dual time stepping (time-accurate): physical time step (nondimensional, L / a_inf; 0 = steady) and
+    // order of the backward differences (1: implicit Euler, 2: BDF2; the first step is always BDF1)
+    Real physicalDt = 0.0;
+    int bdfOrder = 2;
 };
 
 // Residual history entry.
@@ -121,6 +125,14 @@ public:
     // onLevel(level solver, iterations) is called after each coarse solve.
     void startFromCoarseGrids(int levels, Real relTol, long maxIter,
                               const std::function<void(const FlowSolver&, long)>& onLevel = nullptr);
+
+    // Dual time stepping (Options::physicalDt > 0): one physical step t -> t + dt. The pseudo-time iterations
+    // of the chosen integrator solve R(U) + V (a0 U - a1 U^n + a2 U^(n-1)) / dt = 0 (BDF2: 3/2, 2, 1/2)
+    // until the residual of this equation has dropped by innerTol (relative to the largest of this step)
+    // or after innerMax iterations. Returns the inner iterations; onIteration may return false to stop.
+    long advanceTime(long innerMax, Real innerTol, const std::function<bool(const Monitor&)>& onIteration = nullptr);
+    Real time() const { return time_; }          // physical time (nondimensional)
+    long timeStep() const { return timeStep_; }  // completed physical steps
 
     // Optional cell source (cell average), e.g. for the method of manufactured solutions.
     void setSource(std::vector<Cons> sourcePerCell) { source_ = std::move(sourcePerCell); }
@@ -228,6 +240,18 @@ private:
     Real massTarget_ = 0.0;  // total mass of the initial state (closed domains)
     Real newtonCfl_ = 0.0;      // current pseudo-time CFL of Newton-Krylov
     Real newtonResidualPrev_ = 0.0;
+    // dual time: the two previous time levels (U^n, U^(n-1), and nu~), number of stored levels in use
+    std::vector<Cons> Un_, Unm1_;
+    std::vector<Real> nutn_, nutnm1_;
+    int timeLevels_ = 0;
+    Real time_ = 0.0;
+    long timeStep_ = 0;
+    bool dualTime() const { return opt_.physicalDt > 0.0 && timeLevels_ > 0; }
+    Real bdfA0() const { return timeLevels_ >= 2 ? 1.5 : 1.0; }  // coefficient of U^(n+1)
+    Real timeDiagonal(int c) const { return dualTime() ? bdfA0() * mesh_.volume[c] / opt_.physicalDt : 0.0; }
+    template <class T> T timeDerivative(const T& u, const T& un, const T& unm1) const {  // a0 u - a1 u^n + a2 u^(n-1)
+        return timeLevels_ >= 2 ? 1.5 * u - 2.0 * un + 0.5 * unm1 : u - un;
+    }
     Real referenceResidual_ = -1.0, referenceTurb_ = -1.0;  // grid sequencing: residuals of the uniform start
     int lastKrylov_ = 0;
     std::vector<std::vector<Cons>> krylovV_, krylovZ_;
